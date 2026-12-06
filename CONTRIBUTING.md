@@ -1,0 +1,74 @@
+# Contributing to opencode-scroll-keeper
+
+Thank you for considering contributing to opencode-scroll-keeper! Before diving in, please read these guidelines carefully.
+
+## Before You Write Any Code
+
+**Open an issue first.** For anything beyond a small bug fix, typo, or documentation improvement, please open an issue and wait for a response before writing code. This can save you hours of work on something that won't be merged.
+
+If an issue already exists, comment on it to signal your intent so work isn't duplicated.
+
+## Pull Request Size
+
+**Keep PRs small and focused on a single concern.**
+
+- **Target under ~300 lines changed** (excluding lock files and generated code)
+- **One PR = one thing.** Don't bundle a bug fix with a refactor with a new feature
+- If your change is naturally large, break it into a chain of smaller PRs
+
+PRs that are too large to review efficiently will be asked to be split.
+
+## Prerequisites
+
+- **Bun** (installed globally) — see [bun.sh](https://bun.sh)
+
+CI does not pin Bun. It reads the Bun version embedded in the latest stable
+OpenCode release and uses it for install, build and tests. The lint and test
+jobs also install the matching `@opencode/plugin`/`@opencode/theme` versions on
+top of the locked baseline. Run `bun run check:host` to compare your local Bun
+with the host.
+
+## Getting Started
+
+1. **Fork the repository** on GitHub
+2. **Clone your fork** locally:
+   ```bash
+   git clone https://github.com/YOUR_USERNAME/opencode-scroll-keeper.git
+   ```
+3. **Create a branch** with a descriptive name:
+   ```bash
+   git checkout -b fix/description-of-fix
+   # or
+   git checkout -b feat/description-of-feature
+   ```
+4. Install dependencies:
+   ```bash
+   bun install
+   ```
+5. **Make your changes** and validate before pushing:
+   ```bash
+   bun run typecheck && bun test && bun run build && bun run check:package
+   ```
+6. **Push and open a PR** against the `master` (or `main`) branch, filling in the PR template completely.
+
+## Plugin-specific notes
+
+- The Desktop keeper reads private timeline DOM hooks
+  (`[data-slot="session-timeline-scroll"]`, `[data-timeline-key]`). Test on the
+  OpenCode version named in the README, and say which version you tested in the
+  PR.
+- Settings live in the server's plugin storage and are shared over RPC. Do not
+  add a separate config file for user-changeable settings.
+- The TUI and Desktop must edit the same settings object. Check both directions.
+- The plugin is a workaround for
+  [anomalyco/opencode#55699](https://github.com/anomalyco/opencode/issues/55699).
+  A change that depends on the app's internals should explain why the public
+  host API is not enough.
+
+## Response Time Expectations
+
+Reviews may take a few days depending on availability. A PR sitting without a response is not a rejection. Please feel free to leave a polite ping after a week if there's been no activity.
+
+## Thank You
+
+Every contribution makes a real difference. Thank you for taking the time to improve opencode-scroll-keeper.

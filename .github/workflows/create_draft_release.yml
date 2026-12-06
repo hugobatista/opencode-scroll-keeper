@@ -1,0 +1,91 @@
+name: create_draft_release
+
+on:
+  workflow_dispatch:
+
+run-name: ${{ github.ref_name }} -> create_draft_release ( ${{ github.run_attempt }} )
+
+jobs:
+
+  create_draft_release:
+    name: create_draft_release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+
+    - name: Echo current date and time
+      id: datetime
+      run: |
+        echo "datetime: $(date '+%Y-%m-%d %H:%M:%S')"
+
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 1
+
+    - name: Resolve host toolchain
+      id: host
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash scripts/host-bun.sh
+
+    - name: Set up Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ steps.host.outputs.bun }}
+
+    - name: Record toolchain
+      run: |
+        echo "OpenCode ${{ steps.host.outputs.opencode }} / Bun $(bun --version)" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Install dependencies
+      run: bun install --frozen-lockfile
+
+    - name: Get version
+      id: get_version
+      run: |
+        export version=$(node -p "require('./package.json').version")
+        echo "version=$version" >> $GITHUB_OUTPUT
+
+    # Validates that the version is a valid semver.
+    - name: Validate version
+      id: validate_version
+      env:
+        VERSION: ${{ steps.get_version.outputs.version }}
+      run: |
+        if [[ ! $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "Invalid version: $VERSION"
+          exit 1
+        fi
+
+    - name: Build
+      run: bun run build
+
+    - name: Display structure of build files
+      id: display_build_files
+      run: |
+        ls -R dist/
+
+    - name: Archive all artifacts in dist/
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: dist-v${{ steps.get_version.outputs.version }}
+        path: dist/
+        if-no-files-found: error
+
+    - name: Create release branch
+      run: |
+        git checkout -b "release/v${{ steps.get_version.outputs.version }}"
+        git push origin "release/v${{ steps.get_version.outputs.version }}"
+
+    - name: Create DRAFT release through github cli and upload assets
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        gh release create v${{ steps.get_version.outputs.version }} \
+          --title v${{ steps.get_version.outputs.version }} \
+          --generate-notes \
+          --draft \
+          dist/*
