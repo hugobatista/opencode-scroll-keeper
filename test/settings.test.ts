@@ -6,15 +6,48 @@ test("falls back to defaults", () => {
 })
 
 test("keeps valid values and drops unknown fields", () => {
-  expect(sanitizeSettings({ enabled: false, debug: true, extra: true })).toEqual({
+  expect(
+    sanitizeSettings({
+      enabled: false,
+      preserveOnNewOutput: false,
+      restoreOnReopen: false,
+      persistAcrossReload: false,
+      pruneRetention: "90d",
+      debug: true,
+      extra: true,
+    }),
+  ).toEqual({
     enabled: false,
+    preserveOnNewOutput: false,
+    restoreOnReopen: false,
+    persistAcrossReload: false,
+    pruneRetention: "90d",
     debug: true,
   })
 })
 
+test("falls back for an unknown retention", () => {
+  expect(sanitizeSettings({ pruneRetention: "2d" }).pruneRetention).toBe(DEFAULT_SETTINGS.pruneRetention)
+})
+
 test("reads the RPC envelope", () => {
-  expect(settingsFromEnvelope({ settings: { enabled: true, debug: true } })).toEqual({
+  expect(
+    settingsFromEnvelope({
+      settings: {
+        enabled: true,
+        preserveOnNewOutput: true,
+        restoreOnReopen: true,
+        persistAcrossReload: true,
+        pruneRetention: "1y",
+        debug: true,
+      },
+    }),
+  ).toEqual({
     enabled: true,
+    preserveOnNewOutput: true,
+    restoreOnReopen: true,
+    persistAcrossReload: true,
+    pruneRetention: "1y",
     debug: true,
   })
 })

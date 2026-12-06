@@ -8,8 +8,7 @@
 
 Keep the OpenCode Desktop timeline where you left it when you switch sessions.
 It saves the row you were reading and restores it when you come back. Settings
-are stored by the plugin's server and shared by the TUI and Desktop; changes
-apply live.
+are stored by the plugin's server and edited in the Desktop settings page.
 
 > **Workaround, not a fix.** This plugin is a DOM shim for
 > [anomalyco/opencode#55699](https://github.com/anomalyco/opencode/issues/55699).
@@ -21,23 +20,22 @@ apply live.
 - **Desktop:** remembers the viewport per session. Leaving a session at the
   bottom still follows new content; leaving it scrolled up restores the row and
   offset when you return.
+- **New output:** you can keep the old position even when the session received
+  output while you were away. The app's **Jump to latest** button takes you to
+  the newest content when you are ready.
+- **Reopens:** choose whether Home → Back, a reload and a fresh open restore the
+  saved position, or only a direct switch between sessions does.
+- **Persistence:** saved positions survive a reload in the app's durable store.
+  All Desktop windows share them.
+- **Prune:** choose how old a saved position may be before the Prune button
+  removes it, or remove everything.
 - **Row anchor + delta:** stores the first visible timeline row and its offset,
   not only `scrollTop`, so rows that re-measure while you are away keep their
   place.
-- **Stops the snap-back:** dispatches an upward wheel event so the app's follow
-  state becomes `detached` instead of scrolling to the newest content.
-- **Safe fallbacks:** if the loaded history is shorter than the saved position,
-  the timeline returns to the end rather than an arbitrary place. Scrolling
-  while a restore runs cancels it.
-- **TUI:** the `/scroll-keeper` command edits the same settings as the Desktop
-  page.
-- **Shared settings:** the server owns `enabled` and `debug` in plugin storage
-  and both surfaces read and write them over RPC.
 
 ## Requirements
 
-- **OpenCode 2.4.4 or newer.** The TUI and Desktop use the V2 plugin API; the
-  Desktop GUI API is experimental.
+- **OpenCode 2.4.4 or newer**, Desktop. The GUI plugin API is experimental.
 - **Bun** for development.
 
 ## Install
@@ -46,8 +44,7 @@ apply live.
 opencode plugin add opencode-scroll-keeper
 ```
 
-This writes the package to the global `opencode.json(c)`, which both the TUI and
-Desktop read.
+This writes the package to the global `opencode.json(c)`, which Desktop reads.
 
 Manual alternative:
 
@@ -58,9 +55,8 @@ Manual alternative:
 }
 ```
 
-Keep the package in `opencode.json(c)`, not only `cli.json`: the TUI loads its
-part from the connected server, and the shared settings need the plugin's server
-part.
+Keep the package in `opencode.json(c)`, not only `cli.json`: the Desktop GUI
+bundle and the settings RPC are loaded from the connected server.
 
 Settings are edited in the app, not in `opencode.json(c)`.
 
@@ -72,27 +68,38 @@ bun run build
 ```
 
 Add the absolute repository path to `opencode.json(c)`. A local directory with a
-`name` and `exports` resolves the server, TUI and Desktop entries. Restart
-Desktop after the first install; a rebuild usually reloads the plugin.
+`name` and `exports` resolves the server and Desktop entries. Restart Desktop
+after the first install; a rebuild usually reloads the plugin.
 
 ## Settings
 
-Settings live on the server in the plugin's storage and are shared by every TUI
-and Desktop window connected to that server. Changes apply live: a save in the
-Desktop updates the TUI, and a save in the TUI updates the Desktop.
-
-- **Desktop:** **Settings → Scroll Keeper**, or the Command Palette command
-  “Scroll Keeper settings”.
-- **TUI:** `/scroll-keeper`, or the Command Palette.
+Settings live on the server in the plugin's storage and are edited in
+**Settings → Scroll Keeper** or the Command Palette command “Scroll Keeper
+settings”. Changes apply live.
 
 | Setting | Default | Description |
 |---|---|---|
 | `enabled` | `true` | Restore the previous timeline position when returning to a session. |
+| `preserveOnNewOutput` | `true` | When you left at the bottom and the session received new output, return to where you were instead of jumping to the newest content. Scrolled-up positions are always preserved. |
+| `restoreOnReopen` | `true` | Also restore on Home → Back, reload and a fresh open. Off restores only on a direct switch between sessions. |
+| `persistAcrossReload` | `true` | Save new positions in the app storage so they survive a reload. Positions are shared by all Desktop windows; existing ones stay until you prune them. |
+| `pruneRetention` | `"30d"` | `7d`, `30d`, `90d`, `180d`, `1y`, `all`, `never`. |
 | `debug` | `false` | Write `[scroll-keeper]` lines to the Desktop renderer log. |
 
-**Reset to defaults** restores this table for both surfaces. The Desktop page
-links to the upstream issue. Settings are per server; removing the plugin leaves
-the stored values behind until you reset them.
+**Reset settings** restores this table; it does not clear saved positions.
+
+### Saved positions
+
+The **Saved positions** section shows how many session positions the app keeps,
+shared by all Desktop windows. **Prune** removes positions older than
+`pruneRetention`:
+
+- `7d`, `30d`, `90d`, `180d`, `1y` — remove older positions.
+- `Everything` — removes every saved position; the button becomes **Remove all**.
+- `Never` — disables the Prune button.
+
+Pruning is manual. There is no fixed entry cap; the retention setting is the
+control. Prune also cleans the durable store.
 
 ## The problem
 
@@ -130,26 +137,40 @@ For each session the keeper saves:
 - the viewport `scrollTop`;
 - whether the reader was at the bottom;
 - the first visible row's `data-timeline-key` and its delta from the viewport
-  top.
+  top;
+- the last mounted row, to detect content added while away;
+- the time, for pruning.
 
 On return it restores the offset and, when needed, refines it with the row
 anchor. It then dispatches an upward `WheelEvent` on the viewport. That moves the
 app's follow state from `following` to `detached`, so it does not immediately
 scroll back to the newest content.
 
-If the session was left at the bottom, the keeper does nothing and the app keeps
-following new content. If the loaded history is shorter than the saved position,
-it falls back to the end.
+If the session was left at the bottom and received new output, the keeper
+compares the last row and the scroll range with the saved values. With
+`preserveOnNewOutput` on, it restores the old position; off, it lets the app
+follow the newest content. If no new output arrived, it stays at the end.
+
+Saved positions live in a durable app store, keyed by session and shared by all
+Desktop windows. Prune removes old entries by `savedAt`; **Remove all** clears
+the store. A reload loads the store back when `restoreOnReopen` allows a
+restore.
 
 ## Limitations
 
+- **Desktop only.** There is no TUI command; the TUI already keeps its own
+  per-tab transcript position. This deliberately overrides the plugin skill's
+  TUI + Desktop rule for this feature.
 - Built for OpenCode **2.4.4** and still relevant on **2.4.5**. The DOM selectors
   are private; an OpenCode update can break the keeper.
-- Positions are kept in memory per Desktop window. A window reload starts at the
-  end again.
 - The saved position must be inside the loaded history. A very old position in a
   paged session can fall back to the end.
-- The TUI surface only edits settings. It does not need the DOM shim.
+- `persistAcrossReload` controls new writes. Existing stored positions stay until
+  you prune them; `restoreOnReopen` controls whether a reload restores them.
+- Positions are shared by all Desktop windows. A prune in one window affects
+  every window, and the last writer wins for the same session.
+- Reopening a closed tab while another session is routed is a direct switch to
+  the app, so it restores regardless of `restoreOnReopen`.
 - A fix upstream makes the plugin unnecessary. Prefer the upstream fix when it
   lands.
 
@@ -160,8 +181,8 @@ opencode plugin remove opencode-scroll-keeper
 ```
 
 Or remove the entry from `opencode.json(c)` and restart Desktop. Server-stored
-settings remain in the plugin's storage; reset them before removing the plugin
-if you want a clean slate.
+settings and saved positions remain in the plugin's storage; reset or prune them
+before removing the plugin if you want a clean slate.
 
 ## Development
 
@@ -177,7 +198,6 @@ The build produces:
 
 - `dist/index.js` — server entry with the settings RPC;
 - `dist/rpc.js` — shared RPC contract;
-- `dist/tui.js` — TUI settings command;
 - `dist/gui-experimental.cjs` — Desktop settings page and scroll keeper;
 - declaration files for the exported entries.
 

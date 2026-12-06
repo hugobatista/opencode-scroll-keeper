@@ -2,7 +2,7 @@ import type { OpenCodeClient } from "@opencode/client"
 import { PluginSettingsRpc } from "./rpc"
 import { sanitizeSettings, settingsFromEnvelope, type PluginSettings } from "./settings"
 
-/** RPC plumbing shared by the TUI and the Desktop surface. */
+/** RPC plumbing for the Desktop settings page. */
 export type SettingsSync = {
   connect(): void
   refresh(force?: boolean): Promise<void>

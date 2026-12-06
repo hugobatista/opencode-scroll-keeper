@@ -1,19 +1,20 @@
 import { expect, test } from "bun:test"
 import {
-  SAVE_LIMIT,
   clamp,
+  hasNewOutput,
   isAtBottom,
+  pruneBefore,
   reachable,
   shouldRestore,
-  trimSaved,
   type Saved,
 } from "../src/anchor"
 
-const saved = (top: number, max = top, atBottom = false): Saved => ({
+const saved = (top: number, max = top, atBottom = false, extra: Partial<Saved> = {}): Saved => ({
   top,
   max,
   atBottom,
   savedAt: 0,
+  ...extra,
 })
 
 test("clamps a saved offset into the current scroll range", () => {
@@ -28,7 +29,7 @@ test("recognizes the bottom within the epsilon", () => {
   expect(isAtBottom(100, 100)).toBe(true)
 })
 
-test("restores only a position the reader had scrolled away from", () => {
+test("restores a position the reader had scrolled away from", () => {
   expect(shouldRestore(saved(0, 100, false))).toBe(true)
   expect(shouldRestore(saved(100, 100, true))).toBe(false)
   expect(shouldRestore(undefined)).toBe(false)
@@ -40,12 +41,22 @@ test("requires the loaded content to reach the saved offset", () => {
   expect(reachable(saved(100, 200), 98)).toBe(false)
 })
 
-test("keeps only the newest saved sessions", () => {
-  const map = new Map<string, Saved>()
-  for (let index = 0; index < 5; index++) map.set(`s${index}`, saved(index))
+test("detects new output from a new last row or grown content", () => {
+  const base = saved(100, 200, false, { lastRowKey: "row-a" })
 
-  trimSaved(map, 2)
+  expect(hasNewOutput(base, "row-a", 200)).toBe(false)
+  expect(hasNewOutput(base, "row-b", 200)).toBe(true)
+  expect(hasNewOutput(base, "row-a", 250)).toBe(true)
+  expect(hasNewOutput(saved(100, 200), "row-b", 200)).toBe(false)
+  expect(hasNewOutput(saved(100, 200), undefined, 250)).toBe(true)
+})
 
-  expect([...map.keys()]).toEqual(["s3", "s4"])
-  expect(SAVE_LIMIT).toBeGreaterThan(2)
+test("prunes entries before the cutoff", () => {
+  const map = new Map<string, Saved>([
+    ["old", saved(10, 10, false, { savedAt: 100 })],
+    ["new", saved(20, 20, false, { savedAt: 200 })],
+  ])
+
+  expect(pruneBefore(map, 150)).toBe(1)
+  expect([...map.keys()]).toEqual(["new"])
 })

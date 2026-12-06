@@ -59,7 +59,8 @@ with the host.
   PR.
 - Settings live in the server's plugin storage and are shared over RPC. Do not
   add a separate config file for user-changeable settings.
-- The TUI and Desktop must edit the same settings object. Check both directions.
+- The Desktop settings page is the only UI. Settings are stored by the server;
+  saved positions live in a durable app store shared by all Desktop windows.
 - The plugin is a workaround for
   [anomalyco/opencode#55699](https://github.com/anomalyco/opencode/issues/55699).
   A change that depends on the app's internals should explain why the public

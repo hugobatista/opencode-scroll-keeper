@@ -1,14 +1,19 @@
-import { Command, Plugin, SettingsPage } from "@opencode/plugin/gui"
-import { createSignal, onCleanup } from "solid-js"
+import { Command, Plugin, SettingsPage, Store } from "@opencode/plugin/gui"
+import { createMemo, createSignal, onCleanup } from "solid-js"
 import { createScrollKeeper } from "./keeper"
+import { ScrollMemorySchema } from "./memory"
 import { createSettingsSync } from "./settings-client"
 import { sanitizeSettings } from "./settings"
 import { PluginSettingsPage } from "./settings-page"
 
 export default Plugin.define({
+  stores: {
+    memory: Store.global(ScrollMemorySchema, { entries: {} }),
+  },
   setup(ctx) {
     const [settings, setSettings] = createSignal(sanitizeSettings(undefined))
     const [error, setError] = createSignal<string>()
+    const savedCount = createMemo(() => Object.keys(ctx.stores.memory.value.entries).length)
 
     const sync = createSettingsSync({
       client: () => ctx.client,
@@ -28,12 +33,21 @@ export default Plugin.define({
     })
     sync.connect()
 
-    // The keeper reads the shared settings. The TUI edits the same object, but the
-    // DOM shim only has something to do in the Desktop window.
-    createScrollKeeper({
+    const keeper = createScrollKeeper({
       enabled: () => settings().enabled,
       debug: () => settings().debug,
+      preserveOnNewOutput: () => settings().preserveOnNewOutput,
+      restoreOnReopen: () => settings().restoreOnReopen,
+      persistAcrossReload: () => settings().persistAcrossReload,
+      pruneRetention: () => settings().pruneRetention,
       session: () => ctx.sessions.current(),
+      memory: {
+        read: () => ctx.stores.memory.value.entries,
+        write: (entries) =>
+          ctx.stores.memory.update((draft) => {
+            draft.entries = entries
+          }),
+      },
     })
 
     ctx.add(SettingsPage, {
@@ -43,7 +57,9 @@ export default Plugin.define({
         <PluginSettingsPage
           settings={settings}
           error={error}
+          savedCount={savedCount}
           save={(next) => void sync.save(next)}
+          prune={keeper.prune}
           reset={() => void sync.reset()}
           refresh={() => void sync.refresh(true)}
         />

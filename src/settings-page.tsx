@@ -1,13 +1,18 @@
 import { Show, type Accessor } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
-import type { PluginSettings } from "./settings"
+import { RETENTION_OPTIONS, type PluginSettings, type Retention } from "./settings"
 
 const ISSUE = "https://github.com/anomalyco/opencode/issues/55699"
+
+const retentionLabel = (retention: Retention) =>
+  RETENTION_OPTIONS.find((option) => option.value === retention)?.label ?? "30 days"
 
 export type PluginSettingsPageProps = {
   readonly settings: Accessor<PluginSettings>
   readonly error: Accessor<string | undefined>
+  readonly savedCount: Accessor<number>
   readonly save: (next: PluginSettings) => void
+  readonly prune: () => number
   readonly reset: () => void
   readonly refresh: () => void
 }
@@ -16,10 +21,36 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
   const plugin = usePlugin()
   const ui = plugin.ui
 
+  const retention = () => props.settings().pruneRetention
+  const pruneLabel = () => (retention() === "all" ? "Remove all" : "Prune")
+  const pruneDisabled = () => retention() === "never" || props.savedCount() === 0
+
+  const runPrune = async () => {
+    const value = retention()
+    if (value === "never" || props.savedCount() === 0) return
+
+    const all = value === "all"
+    const confirmed = await plugin.dialogs.confirm({
+      title: all ? "Remove all saved positions" : "Prune saved positions",
+      description: all
+        ? "This removes every saved timeline position for this app."
+        : `Remove positions older than ${retentionLabel(value)}.`,
+      confirm: all ? "Remove all" : "Prune",
+      danger: true,
+    })
+    if (!confirmed) return
+
+    const removed = props.prune()
+    plugin.toast.show({
+      title: "Scroll Keeper",
+      description: `${removed} saved position${removed === 1 ? "" : "s"} removed.`,
+    })
+  }
+
   return (
     <ui.SettingsLayout
       title="Scroll Keeper"
-      description="Keep the Desktop timeline position when you switch sessions. The TUI and Desktop edit the same settings; the scroll keeper runs in the Desktop window."
+      description="Keep the Desktop timeline position when you switch sessions. Settings are stored on the server and apply live."
     >
       <Show when={props.error()}>
         {(message) => (
@@ -47,6 +78,42 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
           />
         </ui.SettingsRow>
         <ui.SettingsRow
+          id="scroll-keeper-preserve-new-output"
+          title="Preserve on new output"
+          description="When you left at the bottom and the session received new output, return to where you were instead of jumping to the newest content. Scrolled-up positions are always preserved."
+        >
+          <ui.Switch
+            label="Preserve on new output"
+            hideLabel
+            checked={props.settings().preserveOnNewOutput}
+            onChange={(preserveOnNewOutput) => props.save({ ...props.settings(), preserveOnNewOutput })}
+          />
+        </ui.SettingsRow>
+        <ui.SettingsRow
+          id="scroll-keeper-restore-on-reopen"
+          title="Restore on reopen"
+          description="Also restore on Home → Back, reload and a fresh open. Off restores only on a direct switch between sessions."
+        >
+          <ui.Switch
+            label="Restore on reopen"
+            hideLabel
+            checked={props.settings().restoreOnReopen}
+            onChange={(restoreOnReopen) => props.save({ ...props.settings(), restoreOnReopen })}
+          />
+        </ui.SettingsRow>
+        <ui.SettingsRow
+          id="scroll-keeper-persist"
+          title="Persist across reloads"
+          description="Save new positions in the app storage so they survive a reload. Positions are shared by all Desktop windows; existing ones stay until you prune them."
+        >
+          <ui.Switch
+            label="Persist across reloads"
+            hideLabel
+            checked={props.settings().persistAcrossReload}
+            onChange={(persistAcrossReload) => props.save({ ...props.settings(), persistAcrossReload })}
+          />
+        </ui.SettingsRow>
+        <ui.SettingsRow
           id="scroll-keeper-debug"
           title="Debug logging"
           description="Write [scroll-keeper] lines to the Desktop renderer log."
@@ -57,6 +124,50 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
             checked={props.settings().debug}
             onChange={(debug) => props.save({ ...props.settings(), debug })}
           />
+        </ui.SettingsRow>
+      </ui.SettingsSection>
+
+      <ui.SettingsSection title="Saved positions">
+        <ui.SettingsRow
+          id="scroll-keeper-count"
+          title="Saved sessions"
+          description="Timeline positions kept for this app. Shared by all Desktop windows."
+        >
+          <span>{props.savedCount()}</span>
+        </ui.SettingsRow>
+        <ui.SettingsRow
+          id="scroll-keeper-retention"
+          title="Prune older than"
+          description="Positions older than this are removed when you press Prune. Everything removes all; Never disables pruning."
+        >
+          <div style={{ width: "200px" }}>
+            <ui.Select
+              options={RETENTION_OPTIONS}
+              value={retention()}
+              onChange={(value) => props.save({ ...props.settings(), pruneRetention: value })}
+              label="Prune older than"
+            />
+          </div>
+        </ui.SettingsRow>
+        <ui.SettingsRow
+          id="scroll-keeper-prune"
+          title={pruneLabel()}
+          description={
+            retention() === "never"
+              ? "Retention is set to Never; nothing is pruned."
+              : retention() === "all"
+                ? "Removes every saved position for this app."
+                : `Removes positions older than ${retentionLabel(retention())}.`
+          }
+        >
+          <ui.Button
+            size="small"
+            variant={retention() === "all" ? "danger" : "neutral"}
+            disabled={pruneDisabled()}
+            onClick={() => void runPrune()}
+          >
+            {pruneLabel()}
+          </ui.Button>
         </ui.SettingsRow>
       </ui.SettingsSection>
 
@@ -73,7 +184,11 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
       </ui.SettingsSection>
 
       <ui.SettingsSection title="Reset">
-        <ui.SettingsRow id="scroll-keeper-reset" title="Reset to defaults" description="Remove the stored settings.">
+        <ui.SettingsRow
+          id="scroll-keeper-reset"
+          title="Reset settings"
+          description="Restore the default settings. Saved positions are not cleared."
+        >
           <ui.Button size="small" onClick={props.reset}>
             Reset
           </ui.Button>

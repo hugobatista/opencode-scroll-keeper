@@ -1,9 +1,6 @@
 /** Distance from the end that still counts as "the reader was at the bottom". */
 export const AT_BOTTOM_EPSILON = 8
 
-/** How many sessions keep a saved viewport. Older entries are dropped first. */
-export const SAVE_LIMIT = 64
-
 /** Tolerance for a restored scroll offset and a row's delta. */
 export const SCROLL_EPSILON = 1
 
@@ -16,12 +13,14 @@ export type Saved = {
   top: number
   /** The viewport's scrollHeight minus clientHeight at save time. */
   max: number
-  /** Whether the reader was at the bottom, so returning should keep following it. */
+  /** Whether the reader was at the bottom, so returning may keep following it. */
   atBottom: boolean
   /** The row at the viewport top, when one was mounted. */
   rowKey?: string
   /** The row's top relative to the viewport top. Negative when the row starts above the view. */
   delta?: number
+  /** The last mounted row at save time, used to detect content added while away. */
+  lastRowKey?: string
   savedAt: number
 }
 
@@ -31,7 +30,7 @@ export function isAtBottom(top: number, max: number, epsilon = AT_BOTTOM_EPSILON
   return max - top <= epsilon
 }
 
-/** A saved position is restored only when the reader had scrolled away from the end. */
+/** A saved position is always restored when the reader had scrolled away from the end. */
 export function shouldRestore(entry: Saved | undefined): entry is Saved {
   return !!entry && !entry.atBottom
 }
@@ -41,11 +40,19 @@ export function reachable(entry: Saved, max: number): boolean {
   return max + SCROLL_EPSILON >= entry.top
 }
 
-/** Drop the oldest saved sessions, keeping an LRU order. */
-export function trimSaved(saved: Map<string, Saved>, limit = SAVE_LIMIT): void {
-  while (saved.size > limit) {
-    const oldest = saved.keys().next().value
-    if (oldest === undefined) return
-    saved.delete(oldest)
+/** Whether the session gained output while the reader was away. */
+export function hasNewOutput(entry: Saved, lastRowKey: string | undefined, max: number): boolean {
+  if (entry.lastRowKey !== undefined && lastRowKey !== undefined && entry.lastRowKey !== lastRowKey) return true
+  return max > entry.max + SCROLL_EPSILON
+}
+
+/** Remove entries saved before the cutoff. Returns how many were removed. */
+export function pruneBefore(saved: Map<string, Saved>, cutoff: number): number {
+  let removed = 0
+  for (const [key, entry] of saved) {
+    if (entry.savedAt >= cutoff) continue
+    saved.delete(key)
+    removed += 1
   }
+  return removed
 }

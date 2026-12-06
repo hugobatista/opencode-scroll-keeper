@@ -2,8 +2,8 @@ import { Plugin } from "@opencode/plugin"
 import { PluginSettingsRpc } from "./rpc"
 import { sanitizeSettings, settingsFromEnvelope, type PluginSettings } from "./settings"
 
-// The server owns the canonical settings. The TUI and the Desktop app edit the
-// same object through this RPC, and both receive the `updated` event.
+// The server owns the canonical settings. The Desktop app edits them through
+// this RPC and receives the `updated` event.
 export default Plugin.define({
   id: "scroll-keeper",
   async setup(ctx) {

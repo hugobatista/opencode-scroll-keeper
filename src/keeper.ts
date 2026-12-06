@@ -3,21 +3,39 @@ import {
   SCROLL_EPSILON,
   STABLE_FRAMES,
   clamp,
+  hasNewOutput,
   isAtBottom,
+  pruneBefore,
   reachable,
   shouldRestore,
-  trimSaved,
   type Saved,
 } from "./anchor"
+import { retentionCutoff, type Retention } from "./settings"
 
 const TICK_MS = 200
 const RESTORE_DEADLINE_MS = 2_000
+const PERSIST_DEBOUNCE_MS = 500
+
+export type ScrollMemoryAdapter = {
+  read: () => Record<string, Saved>
+  write: (entries: Record<string, Saved>) => void
+}
 
 export type ScrollKeeperOptions = {
   readonly enabled: Accessor<boolean>
   readonly debug: Accessor<boolean>
+  readonly preserveOnNewOutput: Accessor<boolean>
+  readonly restoreOnReopen: Accessor<boolean>
+  readonly persistAcrossReload: Accessor<boolean>
+  readonly pruneRetention: Accessor<Retention>
   /** The routed session, or undefined on Home and drafts. */
   readonly session: () => { readonly key: string; readonly visit: object } | undefined
+  readonly memory: ScrollMemoryAdapter
+}
+
+export type ScrollKeeper = {
+  prune(): number
+  clear(): number
 }
 
 type Restore = {
@@ -34,18 +52,98 @@ type Restore = {
  * `data-timeline-key` hooks, saves the viewport, and restores it on return. An
  * upward wheel event moves the app's follow machine from `following` to
  * `detached`, so it does not scroll back to the newest content.
- *
- * It is gated by the shared `enabled` setting and logs only when `debug` is on.
  */
-export function createScrollKeeper(options: ScrollKeeperOptions): void {
+export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
   const saved = new Map<string, Saved>()
+  const pending = new Set<string>()
   let stop: (() => void) | undefined
+  let persistTimer: ReturnType<typeof setTimeout> | undefined
+
+  // The store is app-wide; the map is this window's cache. A write keeps the
+  // other windows' entries and overlays this window's pending ones.
+  const merge = () => {
+    const entries = new Map(Object.entries(options.memory.read()))
+    for (const key of pending) {
+      const entry = saved.get(key)
+      if (entry) entries.set(key, entry)
+    }
+    return entries
+  }
+
+  const writeNow = (entries: Map<string, Saved> = merge()) => {
+    if (persistTimer !== undefined) {
+      clearTimeout(persistTimer)
+      persistTimer = undefined
+    }
+    options.memory.write(Object.fromEntries(entries))
+    pending.clear()
+  }
+
+  const flush = () => {
+    if (persistTimer !== undefined) {
+      clearTimeout(persistTimer)
+      persistTimer = undefined
+    }
+    if (options.persistAcrossReload()) writeNow()
+  }
+
+  const schedule = () => {
+    if (!options.persistAcrossReload()) return
+    if (persistTimer !== undefined) return
+    persistTimer = setTimeout(() => {
+      persistTimer = undefined
+      if (options.persistAcrossReload()) writeNow()
+    }, PERSIST_DEBOUNCE_MS)
+  }
+
+  // Another window's write updates the cache. Entries removed from the store go
+  // too, unless this window still has a pending write for them.
+  createEffect(() => {
+    const entries = options.memory.read()
+    for (const key of [...saved.keys()]) {
+      if (!(key in entries) && !pending.has(key)) saved.delete(key)
+    }
+    for (const [key, entry] of Object.entries(entries)) {
+      const current = saved.get(key)
+      if (!current || entry.savedAt > current.savedAt) saved.set(key, entry)
+    }
+  })
+
+  const prune = () => {
+    const entries = merge()
+    const cutoff = retentionCutoff(options.pruneRetention(), Date.now())
+    let removed = 0
+
+    if (cutoff === "all") {
+      removed = entries.size
+      entries.clear()
+    } else if (cutoff !== "never") {
+      removed = pruneBefore(entries, cutoff)
+    }
+
+    if (removed > 0) {
+      saved.clear()
+      for (const [key, entry] of entries) saved.set(key, entry)
+      writeNow(entries)
+    }
+
+    return removed
+  }
+
+  const clear = () => {
+    const removed = merge().size
+    saved.clear()
+    writeNow(new Map())
+
+    return removed
+  }
 
   createEffect(() => {
     if (options.enabled()) {
-      if (!stop) stop = start(options, saved)
+      if (!stop) stop = start(options, saved, pending, schedule, flush)
       return
     }
+
     stop?.()
     stop = undefined
   })
@@ -53,10 +151,21 @@ export function createScrollKeeper(options: ScrollKeeperOptions): void {
   onCleanup(() => {
     stop?.()
     stop = undefined
+    flush()
+    saved.clear()
+    pending.clear()
   })
+
+  return { prune, clear }
 }
 
-function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => void {
+function start(
+  options: ScrollKeeperOptions,
+  saved: Map<string, Saved>,
+  pending: Set<string>,
+  schedule: () => void,
+  flush: () => void,
+): () => void {
   let viewport: HTMLElement | undefined
   let activeKey: string | undefined
   let activeVisit: object | undefined
@@ -82,6 +191,11 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
     return undefined
   }
 
+  const lastRowKey = (el: HTMLElement): string | undefined => {
+    const rows = el.querySelectorAll<HTMLElement>("[data-timeline-key]")
+    return rows.length > 0 ? rows[rows.length - 1]?.dataset.timelineKey : undefined
+  }
+
   const remember = (key: string, el: HTMLElement) => {
     const max = el.scrollHeight - el.clientHeight
     if (max < 1) return
@@ -102,13 +216,13 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
       atBottom: isAtBottom(top, max),
       rowKey: row?.dataset.timelineKey,
       delta: row ? row.getBoundingClientRect().top - box.top : undefined,
+      lastRowKey: lastRowKey(el),
       savedAt: Date.now(),
     }
 
-    // Re-insert so the map keeps an LRU order.
-    saved.delete(key)
     saved.set(key, entry)
-    trimSaved(saved)
+    pending.add(key)
+    schedule()
 
     if (
       !lastSaveLog ||
@@ -123,6 +237,7 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
         max: Math.round(max),
         atBottom: entry.atBottom,
         row: entry.rowKey,
+        last: entry.lastRowKey,
         delta: entry.delta === undefined ? undefined : Math.round(entry.delta),
       })
     }
@@ -139,8 +254,6 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
   const applyRestore = (el: HTMLElement, entry: Saved) => {
     const max = el.scrollHeight - el.clientHeight
     if (max < 1) return
-    // Wait for the timeline to grow tall enough to hold the saved position. Setting
-    // scrollTop earlier would clamp it to the current, shorter content.
     if (!reachable(entry, max)) return
 
     // An upward wheel sets the app's follow machine to detached. Without it the
@@ -184,10 +297,8 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
 
     const el = viewport
     const entry = saved.get(current.key)
-    if (!el || !entry || !shouldRestore(entry) || activeKey !== current.key) return finishRestore("gone")
+    if (!el || !entry || activeKey !== current.key) return finishRestore("gone")
     if (performance.now() > current.deadline) {
-      // If the history is shorter than the saved position, the timeline cannot reach
-      // it. Fall back to the end rather than leaving the reader in an arbitrary place.
       const max = el.scrollHeight - el.clientHeight
       if (!reachable(entry, max)) {
         el.scrollTop = el.scrollHeight
@@ -205,13 +316,23 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
       return
     }
 
+    const max = el.scrollHeight - el.clientHeight
+    if (!reachable(entry, max)) {
+      current.frame = requestAnimationFrame(runRestore)
+      return
+    }
+
+    if (entry.atBottom) {
+      if (!options.preserveOnNewOutput()) return finishRestore("follow new output")
+      if (!hasNewOutput(entry, lastRowKey(el), max)) return finishRestore("no new output")
+    }
+
     applyRestore(el, entry)
 
-    const max = el.scrollHeight - el.clientHeight
     const topAligned = Math.abs(el.scrollTop - clamp(entry.top, 0, max)) <= SCROLL_EPSILON
     const adjust = rowAdjustment(el, entry)
     const rowAligned = adjust === undefined || Math.abs(adjust) <= SCROLL_EPSILON
-    const stable = reachable(entry, max) && topAligned && rowAligned
+    const stable = topAligned && rowAligned
 
     current.stable = stable ? current.stable + 1 : 0
     if (current.stable >= STABLE_FRAMES) return finishRestore("stable")
@@ -220,10 +341,15 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
 
   const scheduleRestore = (key: string) => {
     const entry = saved.get(key)
-    if (!shouldRestore(entry)) {
-      log("restore skipped", { key, reason: entry ? "at bottom" : "no saved position" })
+    if (!entry) {
+      log("restore skipped", { key, reason: "no saved position" })
       return
     }
+    if (!shouldRestore(entry) && !options.preserveOnNewOutput()) {
+      log("restore skipped", { key, reason: "at bottom" })
+      return
+    }
+
     cancelRestore("reschedule")
     restore = { key, deadline: performance.now() + RESTORE_DEADLINE_MS, stable: 0 }
     restore.frame = requestAnimationFrame(runRestore)
@@ -231,6 +357,7 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
       key,
       top: Math.round(entry.top),
       row: entry.rowKey,
+      last: entry.lastRowKey,
       delta: entry.delta === undefined ? undefined : Math.round(entry.delta),
       savedAt: entry.savedAt,
     })
@@ -284,12 +411,18 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
     if (key === activeKey && visit === activeVisit) return
 
     const previousKey = activeKey
+    const directSwitch = previousKey !== undefined && key !== undefined && key !== previousKey
     activeKey = key
     activeVisit = visit
     log("session", { from: previousKey, to: key, visit: visit ? "new" : undefined })
 
     if (!key) {
       cancelRestore("left session")
+      return
+    }
+
+    if (!directSwitch && !options.restoreOnReopen()) {
+      log("restore skipped", { key, reason: "reopen" })
       return
     }
 
@@ -309,6 +442,7 @@ function start(options: ScrollKeeperOptions, saved: Map<string, Saved>): () => v
     activeKey = undefined
     activeVisit = undefined
     lastSaveLog = undefined
+    flush()
     log("stopped")
   }
 }

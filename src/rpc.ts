@@ -1,9 +1,14 @@
 import { Rpc } from "@opencode/plugin/rpc"
+import { RETENTIONS } from "./settings"
 
 const Settings = {
   type: "object",
   properties: {
     enabled: { type: "boolean" },
+    preserveOnNewOutput: { type: "boolean" },
+    restoreOnReopen: { type: "boolean" },
+    persistAcrossReload: { type: "boolean" },
+    pruneRetention: { type: "string", enum: [...RETENTIONS] },
     debug: { type: "boolean" },
   },
   additionalProperties: false,

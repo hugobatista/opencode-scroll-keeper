@@ -18,7 +18,7 @@ Describe the bug you encountered.
 ## Steps to Reproduce
 
 1. `opencode-scroll-keeper` version
-2. OpenCode version and whether you use Desktop or TUI
+2. OpenCode Desktop version
 3. Session and scroll steps
 4. See error
 

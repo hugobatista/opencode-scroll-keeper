@@ -1,8 +1,7 @@
-// Build the server, TUI and RPC entries with Bun, emit declarations, build the
+// Build the server and RPC entries with Bun, emit declarations, build the
 // Desktop GUI with Vite, then swap the complete staging directory into `dist`.
 // The running plugin service watches `dist`; replacing it in place would make
 // it observe missing entrypoints for the whole build.
-import solidPlugin from "@opentui/solid/bun-plugin"
 import { existsSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
@@ -19,24 +18,13 @@ if (!existsSync(dist) && existsSync(previous)) renameSync(previous, dist)
 rmSync(staging, { recursive: true, force: true })
 
 const result = await Bun.build({
-  entrypoints: ["src/index.ts", "src/rpc.ts", "src/tui.tsx"],
+  entrypoints: ["src/index.ts", "src/rpc.ts"],
   outdir: staging,
   target: "bun",
   format: "esm",
   sourcemap: "external",
-  plugins: [solidPlugin],
   // Host-provided modules stay external. The Desktop bundle is built by Vite.
-  external: [
-    "@opencode/plugin",
-    "@opencode/plugin/rpc",
-    "@opencode/plugin/tui",
-    "@opencode/plugin/tui/context",
-    "@opencode/plugin/gui",
-    "@opencode/theme",
-    "@opentui/core",
-    "@opentui/solid",
-    "solid-js",
-  ],
+  external: ["@opencode/plugin", "@opencode/plugin/rpc"],
 })
 
 for (const log of result.logs) {
@@ -92,4 +80,4 @@ try {
 }
 rmSync(previous, { recursive: true, force: true })
 
-console.log("built dist/index.js, dist/rpc.js, dist/tui.js, dist/gui-experimental.cjs and declarations")
+console.log("built dist/index.js, dist/rpc.js, dist/gui-experimental.cjs and declarations")

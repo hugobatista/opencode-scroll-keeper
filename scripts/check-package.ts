@@ -34,15 +34,7 @@ for (const [name, entry] of Object.entries(pkg.exports ?? {})) {
   if (!existsSync(join(root, file))) fail(`export ${name} points at missing ${file}`)
 }
 
-for (const file of [
-  "dist/index.js",
-  "dist/index.d.ts",
-  "dist/rpc.js",
-  "dist/rpc.d.ts",
-  "dist/tui.js",
-  "dist/tui.d.ts",
-  "dist/gui-experimental.cjs",
-]) {
+for (const file of ["dist/index.js", "dist/index.d.ts", "dist/rpc.js", "dist/rpc.d.ts", "dist/gui-experimental.cjs"]) {
   if (!existsSync(join(root, file))) fail(`missing ${file}`)
 }
 
@@ -56,6 +48,7 @@ for (const match of gui.matchAll(/require\("([^"]+)"\)/g)) {
 }
 
 const allowed = new Set([
+  "effect",
   "solid-js",
   "solid-js/web",
   "solid-js/store",
