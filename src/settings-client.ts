@@ -1,4 +1,4 @@
-import type { OpenCodeClient } from "@opencode/client"
+import type { Context } from "@opencode/plugin/gui"
 import { PluginSettingsRpc } from "./rpc"
 import { sanitizeSettings, settingsFromEnvelope, type PluginSettings } from "./settings"
 
@@ -13,7 +13,7 @@ export type SettingsSync = {
 
 export type SettingsSyncOptions = {
   /** Read the client where it is used: it changes after a server restart. */
-  readonly client: () => OpenCodeClient
+  readonly client: () => Context["client"]
   readonly set: (next: PluginSettings) => void
   /** Skip an incoming value while the caller has a local edit pending. */
   readonly canApply?: (next: PluginSettings) => boolean
@@ -55,7 +55,7 @@ export function createSettingsSync(options: SettingsSyncOptions): SettingsSync {
     const client = rpc()
     if (client) {
       try {
-        stopEvents = client.events.on("updated", (event) => {
+        stopEvents = client.events.on("updated", (event: { readonly data: unknown }) => {
           if (stopped) return
           const next = settingsFromEnvelope(event.data)
           if (options.canApply && !options.canApply(next)) return
