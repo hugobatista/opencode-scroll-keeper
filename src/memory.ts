@@ -1,5 +1,4 @@
 import { Schema } from "effect"
-import type { Saved } from "./anchor"
 
 export const SavedSchema = Schema.Struct({
   top: Schema.Finite,
@@ -16,6 +15,3 @@ export const ScrollMemorySchema = Schema.Struct({
 })
 
 export type ScrollMemory = Schema.Schema.Type<typeof ScrollMemorySchema>
-
-/** The store's entries are structurally the keeper's saved entries. */
-export type ScrollEntries = Record<string, Saved>

@@ -35,7 +35,6 @@ export type ScrollKeeperOptions = {
 
 export type ScrollKeeper = {
   prune(): number
-  clear(): number
 }
 
 type Restore = {
@@ -61,8 +60,27 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
 
   // The store is app-wide; the map is this window's cache. A write keeps the
   // other windows' entries and overlays this window's pending ones.
+  const read = (): Record<string, Saved> => {
+    try {
+      return options.memory.read()
+    } catch (cause) {
+      if (options.debug()) console.error("[scroll-keeper] storage read failed", cause)
+      return {}
+    }
+  }
+
+  const write = (entries: Record<string, Saved>): boolean => {
+    try {
+      options.memory.write(entries)
+      return true
+    } catch (cause) {
+      if (options.debug()) console.error("[scroll-keeper] storage write failed", cause)
+      return false
+    }
+  }
+
   const merge = () => {
-    const entries = new Map(Object.entries(options.memory.read()))
+    const entries = new Map(Object.entries(read()))
     for (const key of pending) {
       const entry = saved.get(key)
       if (entry) entries.set(key, entry)
@@ -75,8 +93,7 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
       clearTimeout(persistTimer)
       persistTimer = undefined
     }
-    options.memory.write(Object.fromEntries(entries))
-    pending.clear()
+    if (write(Object.fromEntries(entries))) pending.clear()
   }
 
   const flush = () => {
@@ -99,7 +116,7 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
   // Another window's write updates the cache. Entries removed from the store go
   // too, unless this window still has a pending write for them.
   createEffect(() => {
-    const entries = options.memory.read()
+    const entries = read()
     for (const key of [...saved.keys()]) {
       if (!(key in entries) && !pending.has(key)) saved.delete(key)
     }
@@ -130,14 +147,6 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
     return removed
   }
 
-  const clear = () => {
-    const removed = merge().size
-    saved.clear()
-    writeNow(new Map())
-
-    return removed
-  }
-
   createEffect(() => {
     if (options.enabled()) {
       if (!stop) stop = start(options, saved, pending, schedule, flush)
@@ -156,7 +165,51 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
     pending.clear()
   })
 
-  return { prune, clear }
+  return { prune }
+}
+
+const WRITE_EPSILON = 0.5
+
+function visibleTimelineViewport(): HTMLElement | undefined {
+  for (const root of document.querySelectorAll<HTMLElement>('[data-slot="session-timeline-scroll"]')) {
+    const viewport = root.matches(".scroll-view__viewport, [data-scrollable]")
+      ? root
+      : (root.querySelector<HTMLElement>(".scroll-view__viewport") ??
+        root.querySelector<HTMLElement>("[data-scrollable]"))
+    if (!viewport?.isConnected) continue
+    if (viewport.getClientRects().length === 0 || viewport.clientHeight === 0) continue
+    return viewport
+  }
+  return undefined
+}
+
+function lastTimelineRowKey(el: HTMLElement): string | undefined {
+  const rows = el.querySelectorAll<HTMLElement>("[data-timeline-key]")
+  return rows.length > 0 ? rows[rows.length - 1]?.dataset.timelineKey : undefined
+}
+
+function timelineRowAdjustment(el: HTMLElement, entry: Saved): number | undefined {
+  if (!entry.rowKey || entry.delta === undefined) return undefined
+  const row = el.querySelector<HTMLElement>(`[data-timeline-key="${CSS.escape(entry.rowKey)}"]`)
+  if (!row) return undefined
+  const box = el.getBoundingClientRect()
+  return row.getBoundingClientRect().top - box.top - entry.delta
+}
+
+function applyTimelineRestore(el: HTMLElement, entry: Saved): void {
+  const max = el.scrollHeight - el.clientHeight
+  if (max < 1) return
+  if (!reachable(entry, max)) return
+
+  // An upward wheel sets the app's follow machine to detached. Without it the
+  // activation effect keeps scrolling back to the end.
+  el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true, cancelable: true }))
+
+  const target = clamp(entry.top, 0, max)
+  if (Math.abs(el.scrollTop - target) > WRITE_EPSILON) el.scrollTop = target
+
+  const adjust = timelineRowAdjustment(el, entry)
+  if (adjust !== undefined && Math.abs(adjust) > WRITE_EPSILON) el.scrollTop += adjust
 }
 
 function start(
@@ -176,24 +229,6 @@ function start(
   const log = (event: string, data?: Record<string, unknown>) => {
     if (!options.debug()) return
     console.debug(`[scroll-keeper] ${event}${data ? " " + JSON.stringify(data) : ""}`)
-  }
-
-  const visibleTimelineViewport = (): HTMLElement | undefined => {
-    for (const root of document.querySelectorAll<HTMLElement>('[data-slot="session-timeline-scroll"]')) {
-      const viewport = root.matches(".scroll-view__viewport, [data-scrollable]")
-        ? root
-        : (root.querySelector<HTMLElement>(".scroll-view__viewport") ??
-          root.querySelector<HTMLElement>("[data-scrollable]"))
-      if (!viewport?.isConnected) continue
-      if (viewport.getClientRects().length === 0 || viewport.clientHeight === 0) continue
-      return viewport
-    }
-    return undefined
-  }
-
-  const lastRowKey = (el: HTMLElement): string | undefined => {
-    const rows = el.querySelectorAll<HTMLElement>("[data-timeline-key]")
-    return rows.length > 0 ? rows[rows.length - 1]?.dataset.timelineKey : undefined
   }
 
   const remember = (key: string, el: HTMLElement) => {
@@ -216,7 +251,7 @@ function start(
       atBottom: isAtBottom(top, max),
       rowKey: row?.dataset.timelineKey,
       delta: row ? row.getBoundingClientRect().top - box.top : undefined,
-      lastRowKey: lastRowKey(el),
+      lastRowKey: lastTimelineRowKey(el),
       savedAt: Date.now(),
     }
 
@@ -241,30 +276,6 @@ function start(
         delta: entry.delta === undefined ? undefined : Math.round(entry.delta),
       })
     }
-  }
-
-  const rowAdjustment = (el: HTMLElement, entry: Saved) => {
-    if (!entry.rowKey || entry.delta === undefined) return undefined
-    const row = el.querySelector<HTMLElement>(`[data-timeline-key="${CSS.escape(entry.rowKey)}"]`)
-    if (!row) return undefined
-    const box = el.getBoundingClientRect()
-    return row.getBoundingClientRect().top - box.top - entry.delta
-  }
-
-  const applyRestore = (el: HTMLElement, entry: Saved) => {
-    const max = el.scrollHeight - el.clientHeight
-    if (max < 1) return
-    if (!reachable(entry, max)) return
-
-    // An upward wheel sets the app's follow machine to detached. Without it the
-    // activation effect keeps scrolling back to the end.
-    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true, cancelable: true }))
-
-    const target = clamp(entry.top, 0, max)
-    if (Math.abs(el.scrollTop - target) > 0.5) el.scrollTop = target
-
-    const adjust = rowAdjustment(el, entry)
-    if (adjust !== undefined && Math.abs(adjust) > 0.5) el.scrollTop += adjust
   }
 
   const finishRestore = (reason: string) => {
@@ -324,13 +335,13 @@ function start(
 
     if (entry.atBottom) {
       if (!options.preserveOnNewOutput()) return finishRestore("follow new output")
-      if (!hasNewOutput(entry, lastRowKey(el), max)) return finishRestore("no new output")
+      if (!hasNewOutput(entry, lastTimelineRowKey(el), max)) return finishRestore("no new output")
     }
 
-    applyRestore(el, entry)
+    applyTimelineRestore(el, entry)
 
     const topAligned = Math.abs(el.scrollTop - clamp(entry.top, 0, max)) <= SCROLL_EPSILON
-    const adjust = rowAdjustment(el, entry)
+    const adjust = timelineRowAdjustment(el, entry)
     const rowAligned = adjust === undefined || Math.abs(adjust) <= SCROLL_EPSILON
     const stable = topAligned && rowAligned
 

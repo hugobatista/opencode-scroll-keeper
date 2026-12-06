@@ -48,6 +48,9 @@
     },
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
+  "overrides": {
+    "cross-spawn": "7.1.1"
+  },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.gui.json --noEmit",

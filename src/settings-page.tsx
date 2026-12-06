@@ -40,11 +40,19 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
     })
     if (!confirmed) return
 
-    const removed = props.prune()
-    plugin.toast.show({
-      title: "Scroll Keeper",
-      description: `${removed} saved position${removed === 1 ? "" : "s"} removed.`,
-    })
+    try {
+      const removed = props.prune()
+      plugin.toast.show({
+        title: "Scroll Keeper",
+        description: `${removed} saved position${removed === 1 ? "" : "s"} removed.`,
+      })
+    } catch {
+      plugin.toast.show({
+        title: "Scroll Keeper",
+        description: "Could not prune saved positions.",
+        variant: "error",
+      })
+    }
   }
 
   return (

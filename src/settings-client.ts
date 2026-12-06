@@ -30,9 +30,13 @@ export function createSettingsSync(options: SettingsSyncOptions): SettingsSync {
   let stopped = false
 
   function rpc() {
-    const client = options.client()
-    if (typeof client.rpc !== "function") return undefined
-    return client.rpc(PluginSettingsRpc)
+    try {
+      const client = options.client()
+      if (typeof client.rpc !== "function") return undefined
+      return client.rpc(PluginSettingsRpc)
+    } catch {
+      return undefined
+    }
   }
 
   async function refresh(force = false): Promise<void> {
