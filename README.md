@@ -15,6 +15,12 @@ are stored by the plugin's server and edited in the Desktop settings page.
 > The real fix belongs in the app. Until it lands, this keeps the place you were
 > reading.
 
+The [upstream fix](https://github.com/anomalyco/opencode/pull/64615) covers the
+base switch. This plugin additionally persists positions across reloads and
+Desktop windows, lets you choose how new output and reopens behave, and prunes
+old positions by retention. It remains a DOM shim; disable it when the app's own
+fix is enough.
+
 ## Features
 
 - **Desktop:** remembers the viewport per session. Leaving a session at the
