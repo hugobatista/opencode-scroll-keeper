@@ -1,63 +1,16 @@
 {
   "extends": [
-    "config:recommended",
+    "github>hugobatista/renovate-orchestrator//presets/base",
     "github>hugobatista/renovate-orchestrator//presets/major-automerge-no-platform"
   ],
-  "minimumReleaseAge": "5 days",
-  "prCreation": "not-pending",
-  "internalChecksFilter": "strict",
-  "internalChecksAsSuccess": true,
-  "dependencyDashboard": {
-    "enabled": true
-  },
-  "pinDigests": true,
-  "osvVulnerabilityAlerts": true,
-  "timezone": "Europe/Lisbon",
   "gitAuthor": "hugobatista <hugobatista@users.noreply.github.com>",
-  "labels": [
-    "dependencies"
-  ],
-  "prHourlyLimit": 2,
-  "prConcurrentLimit": 10,
-  "lockFileMaintenance": {
-    "enabled": true
-  },
   "packageRules": [
-    {
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "non-major dependency updates"
-    },
-    {
-      "matchUpdateTypes": [
-        "major"
-      ],
-      "labels": [
-        "dependencies",
-        "major-update"
-      ]
-    },
     {
       "matchUpdateTypes": [
         "digest",
         "pinDigest"
       ],
       "minimumReleaseAge": "5 days"
-    },
-    {
-      "matchCategories": [
-        "security"
-      ],
-      "labels": [
-        "dependencies",
-        "security"
-      ],
-      "prPriority": 10,
-      "groupName": "security updates",
-      "dependencyDashboardApproval": false,
-      "minimumReleaseAge": null
     }
   ]
 }
