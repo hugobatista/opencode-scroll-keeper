@@ -49,7 +49,7 @@ with the host.
    ```bash
    bun run typecheck && bun test && bun run build && bun run check:package
    ```
-6. **Push and open a PR** against the `master` (or `main`) branch, filling in the PR template completely.
+6. **Push and open a PR** against the `main` branch, filling in the PR template completely.
 
 ## Plugin-specific notes
 
