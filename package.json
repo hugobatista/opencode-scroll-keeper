@@ -56,8 +56,9 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.gui.json --noEmit",
     "check:host": "bash scripts/check-host.sh",
     "check:package": "bun run scripts/check-package.ts",
+    "check:tarball": "bun run scripts/check-tarball.ts",
     "build": "bun run scripts/build.ts",
-    "prepublishOnly": "bun run typecheck && bun run build && bun test && bun run check:package"
+    "prepublishOnly": "bun run typecheck && bun run build && bun test && bun run check:package && bun run check:tarball"
   },
   "peerDependencies": {
     "@opencode/plugin": ">=2.4.4",
