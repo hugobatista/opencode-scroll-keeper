@@ -2,15 +2,5 @@
   "extends": [
     "github>hugobatista/renovate-orchestrator//presets/base",
     "github>hugobatista/renovate-orchestrator//presets/major-automerge-no-platform"
-  ],
-  "gitAuthor": "hugobatista <hugobatista@users.noreply.github.com>",
-  "packageRules": [
-    {
-      "matchUpdateTypes": [
-        "digest",
-        "pinDigest"
-      ],
-      "minimumReleaseAge": "5 days"
-    }
   ]
 }
