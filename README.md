@@ -1,8 +1,7 @@
 # opencode-scroll-keeper 📌
 
 [![GitHub Tag](https://img.shields.io/github/v/tag/hugobatista/opencode-scroll-keeper?logo=github&label=latest)](https://go.hugobatista.com/gh/opencode-scroll-keeper/releases)
-[![Lint](https://img.shields.io/github/actions/workflow/status/hugobatista/opencode-scroll-keeper/lint.yml?label=Lint)](https://go.hugobatista.com/gh/opencode-scroll-keeper/actions/workflows/lint.yml)
-[![Test](https://img.shields.io/github/actions/workflow/status/hugobatista/opencode-scroll-keeper/test.yml?label=Test)](https://go.hugobatista.com/gh/opencode-scroll-keeper/actions/workflows/test.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/hugobatista/opencode-scroll-keeper/ci.yml?label=CI)](https://go.hugobatista.com/gh/opencode-scroll-keeper/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/opencode-scroll-keeper.svg)](https://www.npmjs.com/package/opencode-scroll-keeper)
 [![Check my other OpenCode addons](https://img.shields.io/badge/Check_my_other-OpenCode_addons-1f6feb?logo=opencode&logoColor=white)](https://github.com/stars/hugobatista/lists/my-opencode-addons)
 
