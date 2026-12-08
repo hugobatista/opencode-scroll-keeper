@@ -29,6 +29,8 @@ fix is enough.
 - **New output:** you can keep the old position even when the session received
   output while you were away. The app's **Jump to latest** button takes you to
   the newest content when you are ready.
+- **Send:** with **Follow on send** on, sending a prompt from a scrolled-up
+  position jumps to the newest content and follows the reply.
 - **Reopens:** choose whether Home → Back, a reload and a fresh open restore the
   saved position, or only a direct switch between sessions does.
 - **Persistence:** saved positions survive a reload in the app's durable store.
@@ -87,6 +89,7 @@ settings”. Changes apply live.
 |---|---|---|
 | `enabled` | `true` | Restore the previous timeline position when returning to a session. |
 | `preserveOnNewOutput` | `true` | When you left at the bottom and the session received new output, return to where you were instead of jumping to the newest content. Scrolled-up positions are always preserved. |
+| `followOnSend` | `false` | When you send a prompt while scrolled up, jump to the newest content and follow the reply. Off leaves the app's own behavior unchanged. |
 | `restoreOnReopen` | `true` | Also restore on Home → Back, reload and a fresh open. Off restores only on a direct switch between sessions. |
 | `persistAcrossReload` | `true` | Save new positions in the app storage so they survive a reload. Positions are shared by all Desktop windows; existing ones stay until you prune them. |
 | `pruneRetention` | `"30d"` | `7d`, `30d`, `90d`, `180d`, `1y`, `all`, `never`. |
@@ -157,6 +160,11 @@ compares the last row and the scroll range with the saved values. With
 `preserveOnNewOutput` on, it restores the old position; off, it lets the app
 follow the newest content. If no new output arrived, it stays at the end.
 
+With `followOnSend` on, the keeper listens for the active session's
+`session.inbox.enqueued` event. When a prompt arrives, it cancels a restore in
+progress, releases the app's follow state with a downward wheel, and writes the
+viewport to the end. The app then sees the end and follows the reply.
+
 Saved positions live in a durable app store, keyed by session and shared by all
 Desktop windows. Prune removes old entries by `savedAt`; **Remove all** clears
 the store. A reload loads the store back when `restoreOnReopen` allows a
@@ -175,6 +183,9 @@ restore.
   you prune them; `restoreOnReopen` controls whether a reload restores them.
 - Positions are shared by all Desktop windows. A prune in one window affects
   every window, and the last writer wins for the same session.
+- `followOnSend` jumps for a prompt accepted by the active session from any
+  client, including another Desktop window or the TUI. It is not restricted to
+  this window's composer.
 - Reopening a closed tab while another session is routed is a direct switch to
   the app, so it restores regardless of `restoreOnReopen`.
 - A fix upstream makes the plugin unnecessary. Prefer the upstream fix when it

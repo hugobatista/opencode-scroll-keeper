@@ -1,5 +1,5 @@
 import { Command, Plugin, SettingsPage, Store } from "@opencode/plugin/gui"
-import { createMemo, createSignal, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createScrollKeeper } from "./keeper"
 import { ScrollMemorySchema } from "./memory"
 import { createSettingsSync } from "./settings-client"
@@ -37,6 +37,7 @@ export default Plugin.define({
       enabled: () => settings().enabled,
       debug: () => settings().debug,
       preserveOnNewOutput: () => settings().preserveOnNewOutput,
+      followOnSend: () => settings().followOnSend,
       restoreOnReopen: () => settings().restoreOnReopen,
       persistAcrossReload: () => settings().persistAcrossReload,
       pruneRetention: () => settings().pruneRetention,
@@ -48,6 +49,25 @@ export default Plugin.define({
             draft.entries = entries
           }),
       },
+    })
+
+    // A prompt accepted by the active session's server is the one signal that covers Enter, the send
+    // button, the touch bar and queued follow-ups without reading the composer's private DOM.
+    createEffect(() => {
+      if (!settings().enabled || !settings().followOnSend) return
+
+      const current = ctx.sessions.current()
+      if (!current) return
+
+      try {
+        const stop = current.server.data.on("session.inbox.enqueued", (event) => {
+          if (event.data.sessionID !== current.id) return
+          keeper.promptSent(current.key)
+        })
+        onCleanup(stop)
+      } catch (cause) {
+        console.error("[scroll-keeper] prompt subscription failed", cause)
+      }
     })
 
     ctx.add(SettingsPage, {

@@ -6,6 +6,7 @@ const Settings = {
   properties: {
     enabled: { type: "boolean" },
     preserveOnNewOutput: { type: "boolean" },
+    followOnSend: { type: "boolean" },
     restoreOnReopen: { type: "boolean" },
     persistAcrossReload: { type: "boolean" },
     pruneRetention: { type: "string", enum: [...RETENTIONS] },

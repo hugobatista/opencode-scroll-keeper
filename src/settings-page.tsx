@@ -98,6 +98,18 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
           />
         </ui.SettingsRow>
         <ui.SettingsRow
+          id="scroll-keeper-follow-on-send"
+          title="Follow on send"
+          description="When you send a prompt while scrolled up, jump to the newest content and follow the reply. Off leaves the app's own behavior unchanged."
+        >
+          <ui.Switch
+            label="Follow on send"
+            hideLabel
+            checked={props.settings().followOnSend}
+            onChange={(followOnSend) => props.save({ ...props.settings(), followOnSend })}
+          />
+        </ui.SettingsRow>
+        <ui.SettingsRow
           id="scroll-keeper-restore-on-reopen"
           title="Restore on reopen"
           description="Also restore on Home → Back, reload and a fresh open. Off restores only on a direct switch between sessions."

@@ -25,6 +25,7 @@ export type ScrollKeeperOptions = {
   readonly enabled: Accessor<boolean>
   readonly debug: Accessor<boolean>
   readonly preserveOnNewOutput: Accessor<boolean>
+  readonly followOnSend: Accessor<boolean>
   readonly restoreOnReopen: Accessor<boolean>
   readonly persistAcrossReload: Accessor<boolean>
   readonly pruneRetention: Accessor<Retention>
@@ -35,6 +36,8 @@ export type ScrollKeeperOptions = {
 
 export type ScrollKeeper = {
   prune(): number
+  /** A prompt was accepted in the active session; follow the newest content when the setting allows. */
+  promptSent(key: string): void
 }
 
 type Restore = {
@@ -55,7 +58,7 @@ type Restore = {
 export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
   const saved = new Map<string, Saved>()
   const pending = new Set<string>()
-  let stop: (() => void) | undefined
+  let running: Started | undefined
   let persistTimer: ReturnType<typeof setTimeout> | undefined
 
   // The store is app-wide; the map is this window's cache. A write keeps the
@@ -149,26 +152,37 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
 
   createEffect(() => {
     if (options.enabled()) {
-      if (!stop) stop = start(options, saved, pending, schedule, flush)
+      if (!running) running = start(options, saved, pending, schedule, flush)
       return
     }
 
-    stop?.()
-    stop = undefined
+    running?.stop()
+    running = undefined
   })
 
   onCleanup(() => {
-    stop?.()
-    stop = undefined
+    running?.stop()
+    running = undefined
     flush()
     saved.clear()
     pending.clear()
   })
 
-  return { prune }
+  return { prune, promptSent: (key) => running?.prompt(key) }
 }
 
 const WRITE_EPSILON = 0.5
+
+/** Write an offset only when it changes, so a steady restore does not churn the scroll position. */
+function writeScrollTop(el: HTMLElement, top: number): void {
+  if (Math.abs(el.scrollTop - top) > WRITE_EPSILON) el.scrollTop = top
+}
+
+type Started = {
+  /** A prompt was accepted in the active session. */
+  readonly prompt: (key: string) => void
+  readonly stop: () => void
+}
 
 function visibleTimelineViewport(): HTMLElement | undefined {
   for (const root of document.querySelectorAll<HTMLElement>('[data-slot="session-timeline-scroll"]')) {
@@ -206,7 +220,7 @@ function applyTimelineRestore(el: HTMLElement, entry: Saved): void {
   el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true, cancelable: true }))
 
   const target = clamp(entry.top, 0, max)
-  if (Math.abs(el.scrollTop - target) > WRITE_EPSILON) el.scrollTop = target
+  writeScrollTop(el, target)
 
   const adjust = timelineRowAdjustment(el, entry)
   if (adjust !== undefined && Math.abs(adjust) > WRITE_EPSILON) el.scrollTop += adjust
@@ -218,7 +232,7 @@ function start(
   pending: Set<string>,
   schedule: () => void,
   flush: () => void,
-): () => void {
+): Started {
   let viewport: HTMLElement | undefined
   let activeKey: string | undefined
   let activeVisit: object | undefined
@@ -444,16 +458,41 @@ function start(
   sync()
   tick = setInterval(sync, TICK_MS)
 
-  return () => {
-    if (tick !== undefined) clearInterval(tick)
-    tick = undefined
-    cancelRestore("stop")
-    detachViewport(viewport)
-    viewport = undefined
-    activeKey = undefined
-    activeVisit = undefined
-    lastSaveLog = undefined
-    flush()
-    log("stopped")
+  return {
+    prompt: (key) => {
+      if (!options.followOnSend()) return
+
+      // Adopt a route change the sync tick has not seen yet, so the prompt's session is the
+      // one being scrolled and a restore scheduled by sync is cancelled below.
+      sync()
+      if (key !== activeKey) return
+      const el = viewport
+      if (!el || !el.isConnected || el.clientHeight === 0) return
+
+      cancelRestore("prompt sent")
+
+      // A downward wheel releases an anchored reveal; on detached and following it changes nothing.
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))
+
+      const max = el.scrollHeight - el.clientHeight
+      if (max < 1) return
+      writeScrollTop(el, max)
+
+      // Save the end now, so a switch before the scroll event cannot restore the old position.
+      remember(key, el)
+      log("follow on send", { key, top: Math.round(max) })
+    },
+    stop: () => {
+      if (tick !== undefined) clearInterval(tick)
+      tick = undefined
+      cancelRestore("stop")
+      detachViewport(viewport)
+      viewport = undefined
+      activeKey = undefined
+      activeVisit = undefined
+      lastSaveLog = undefined
+      flush()
+      log("stopped")
+    },
   }
 }

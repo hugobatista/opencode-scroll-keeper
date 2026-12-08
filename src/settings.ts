@@ -17,6 +17,8 @@ export type PluginSettings = {
   readonly enabled: boolean
   /** When you left at the bottom and new output arrived, keep the old position. */
   readonly preserveOnNewOutput: boolean
+  /** When you send a prompt, jump to the newest content and follow the reply. */
+  readonly followOnSend: boolean
   /** Restore on Home → Back, reload and a fresh open, not only on a direct switch. */
   readonly restoreOnReopen: boolean
   /** Save new positions in the app storage so they survive a reload. Shared by all Desktop windows. */
@@ -30,6 +32,7 @@ export type PluginSettings = {
 export const DEFAULT_SETTINGS: PluginSettings = {
   enabled: true,
   preserveOnNewOutput: true,
+  followOnSend: false,
   restoreOnReopen: true,
   persistAcrossReload: true,
   pruneRetention: "30d",
@@ -65,6 +68,8 @@ export function sanitizeSettings(value: unknown): PluginSettings {
       typeof record.preserveOnNewOutput === "boolean"
         ? record.preserveOnNewOutput
         : DEFAULT_SETTINGS.preserveOnNewOutput,
+    followOnSend:
+      typeof record.followOnSend === "boolean" ? record.followOnSend : DEFAULT_SETTINGS.followOnSend,
     restoreOnReopen:
       typeof record.restoreOnReopen === "boolean" ? record.restoreOnReopen : DEFAULT_SETTINGS.restoreOnReopen,
     persistAcrossReload:

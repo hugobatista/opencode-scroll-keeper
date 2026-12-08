@@ -10,6 +10,7 @@ test("keeps valid values and drops unknown fields", () => {
     sanitizeSettings({
       enabled: false,
       preserveOnNewOutput: false,
+      followOnSend: true,
       restoreOnReopen: false,
       persistAcrossReload: false,
       pruneRetention: "90d",
@@ -19,11 +20,20 @@ test("keeps valid values and drops unknown fields", () => {
   ).toEqual({
     enabled: false,
     preserveOnNewOutput: false,
+    followOnSend: true,
     restoreOnReopen: false,
     persistAcrossReload: false,
     pruneRetention: "90d",
     debug: true,
   })
+})
+
+test("defaults follow on send off", () => {
+  expect(DEFAULT_SETTINGS.followOnSend).toBe(false)
+})
+
+test("falls back for a non-boolean follow on send", () => {
+  expect(sanitizeSettings({ followOnSend: "yes" }).followOnSend).toBe(false)
 })
 
 test("falls back for an unknown retention", () => {
@@ -36,6 +46,7 @@ test("reads the RPC envelope", () => {
       settings: {
         enabled: true,
         preserveOnNewOutput: true,
+        followOnSend: true,
         restoreOnReopen: true,
         persistAcrossReload: true,
         pruneRetention: "1y",
@@ -45,6 +56,7 @@ test("reads the RPC envelope", () => {
   ).toEqual({
     enabled: true,
     preserveOnNewOutput: true,
+    followOnSend: true,
     restoreOnReopen: true,
     persistAcrossReload: true,
     pruneRetention: "1y",
