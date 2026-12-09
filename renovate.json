@@ -1,6 +1,6 @@
 {
   "extends": [
     "github>hugobatista/renovate-orchestrator//presets/base",
-    "github>hugobatista/renovate-orchestrator//presets/major-automerge-no-platform"
+    "github>hugobatista/renovate-orchestrator//presets/major-automerge"
   ]
 }
