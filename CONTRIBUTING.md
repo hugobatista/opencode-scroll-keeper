@@ -66,6 +66,21 @@ with the host.
   A change that depends on the app's internals should explain why the public
   host API is not enough.
 
+## Pre-release checklist
+
+```sh
+bun install
+bun run typecheck
+bun run build
+bun test
+bun run check:package
+bun run check:tarball
+npm pack --dry-run
+```
+
+Inspect the pack list (`dist/`, `README.md`, `LICENSE` only). Scan for secrets
+before `npm publish`.
+
 ## Response Time Expectations
 
 Reviews may take a few days depending on availability. A PR sitting without a response is not a rejection. Please feel free to leave a polite ping after a week if there's been no activity.
