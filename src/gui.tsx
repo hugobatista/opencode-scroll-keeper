@@ -4,6 +4,7 @@ import { createScrollKeeper } from "./keeper"
 import { ScrollMemorySchema } from "./memory"
 import { createSettingsSync } from "./settings-client"
 import { sanitizeSettings } from "./settings"
+import { createDebugClient } from "./debug-client"
 import { PluginSettingsPage } from "./settings-page"
 
 export default Plugin.define({
@@ -33,6 +34,8 @@ export default Plugin.define({
     })
     sync.connect()
 
+    const debug = createDebugClient(() => ctx.client)
+
     const keeper = createScrollKeeper({
       enabled: () => settings().enabled,
       debug: () => settings().debug,
@@ -49,6 +52,7 @@ export default Plugin.define({
             draft.entries = entries
           }),
       },
+      logger: debug,
     })
 
     // A prompt accepted by the active session's server is the one signal that covers Enter, the send
@@ -66,7 +70,7 @@ export default Plugin.define({
         })
         onCleanup(stop)
       } catch (cause) {
-        console.error("[scroll-keeper] prompt subscription failed", cause)
+        debug.error("prompt subscription failed", cause)
       }
     })
 

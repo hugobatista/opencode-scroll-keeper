@@ -82,7 +82,8 @@ after the first install; a rebuild usually reloads the plugin.
 
 Settings live on the server in the plugin's storage and are edited in
 **Settings → Scroll Keeper** or the Command Palette command “Scroll Keeper
-settings”. Changes apply live.
+settings”. Changes apply live. The page shows the installed plugin version in
+its **About** section. When the plugin is disabled, only **General → Enabled** and **About** remain; enable it to edit the other settings.
 
 | Setting | Default | Description |
 |---|---|---|
@@ -92,9 +93,23 @@ settings”. Changes apply live.
 | `restoreOnReopen` | `true` | Also restore on Home → Back, reload and a fresh open. Off restores only on a direct switch between sessions. |
 | `persistAcrossReload` | `true` | Save new positions in the app storage so they survive a reload. Positions are shared by all Desktop windows; existing ones stay until you prune them. |
 | `pruneRetention` | `"30d"` | `7d`, `30d`, `90d`, `180d`, `1y`, `all`, `never`. |
-| `debug` | `false` | Write `[scroll-keeper]` lines to the Desktop renderer log. |
+| `debug` | `false` | Write `[scroll-keeper]` diagnostic lines to the plugin log file on the server. |
 
 **Reset settings** restores this table; it does not clear saved positions.
+
+### Debug log
+
+**Debug logging** writes scroll events, storage failures and errors to a per-user
+file. It never includes prompt text, session content, tokens or credentials.
+
+- Linux: `$XDG_STATE_HOME/opencode/scroll-keeper/debug.log`, falling back to
+  `~/.local/state/opencode/scroll-keeper/debug.log`.
+- macOS: `~/Library/Application Support/opencode/scroll-keeper/debug.log`.
+- Windows: `%LOCALAPPDATA%\opencode\scroll-keeper\debug.log`.
+
+The file is capped at 1 MiB and rotated to `debug.log.1`. The Desktop **Debug**
+section shows its server-side path and can copy, reveal or clear it. Errors are
+written even when debug logging is off.
 
 ### Saved positions
 

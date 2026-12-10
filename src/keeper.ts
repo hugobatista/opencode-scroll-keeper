@@ -11,6 +11,7 @@ import {
   type Saved,
 } from "./anchor"
 import { retentionCutoff, type Retention } from "./settings"
+import type { DebugClient } from "./debug-client"
 
 const TICK_MS = 200
 const RESTORE_DEADLINE_MS = 2_000
@@ -32,6 +33,7 @@ export type ScrollKeeperOptions = {
   /** The routed session, or undefined on Home and drafts. */
   readonly session: () => { readonly key: string; readonly visit: object } | undefined
   readonly memory: ScrollMemoryAdapter
+  readonly logger: DebugClient
 }
 
 export type ScrollKeeper = {
@@ -67,7 +69,7 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
     try {
       return options.memory.read()
     } catch (cause) {
-      if (options.debug()) console.error("[scroll-keeper] storage read failed", cause)
+      options.logger.error("storage read failed", cause)
       return {}
     }
   }
@@ -77,7 +79,7 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
       options.memory.write(entries)
       return true
     } catch (cause) {
-      if (options.debug()) console.error("[scroll-keeper] storage write failed", cause)
+      options.logger.error("storage write failed", cause)
       return false
     }
   }
@@ -241,8 +243,7 @@ function start(
   let lastSaveLog: { key: string; rowKey?: string; atBottom: boolean } | undefined
 
   const log = (event: string, data?: Record<string, unknown>) => {
-    if (!options.debug()) return
-    console.debug(`[scroll-keeper] ${event}${data ? " " + JSON.stringify(data) : ""}`)
+    options.logger.debug(options.debug(), event, data)
   }
 
   const remember = (key: string, el: HTMLElement) => {

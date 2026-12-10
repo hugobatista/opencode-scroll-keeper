@@ -3,6 +3,7 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "lib": ["ESNext"],
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
@@ -14,5 +15,5 @@
     "types": ["node", "bun"]
   },
   "include": ["src", "test", "scripts", "vite.config.ts"],
-  "exclude": ["src/gui.tsx", "src/settings-page.tsx", "src/keeper.ts", "test/gui-setup.test.ts"]
+  "exclude": ["src/gui.tsx", "src/settings-page.tsx", "src/debug-section.tsx", "src/keeper.ts", "test/gui-setup.test.ts"]
 }

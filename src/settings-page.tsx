@@ -1,6 +1,9 @@
-import { Show, type Accessor } from "solid-js"
+import { Show, createSignal, type Accessor } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
+import { createDebugClient, type DebugInfo } from "./debug-client"
+import { DebugSection } from "./debug-section"
 import { RETENTION_OPTIONS, type PluginSettings, type Retention } from "./settings"
+import { PLUGIN_VERSION } from "./version"
 
 const ISSUE = "https://github.com/anomalyco/opencode/issues/55699"
 
@@ -20,6 +23,9 @@ export type PluginSettingsPageProps = {
 export function PluginSettingsPage(props: PluginSettingsPageProps) {
   const plugin = usePlugin()
   const ui = plugin.ui
+  const debug = createDebugClient(() => plugin.client)
+  const [debugInfo, setDebugInfo] = createSignal<DebugInfo>()
+  void debug.info().then(setDebugInfo)
 
   const retention = () => props.settings().pruneRetention
   const pruneLabel = () => (retention() === "all" ? "Remove all" : "Prune")
@@ -58,12 +64,12 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
   return (
     <ui.SettingsLayout
       title="Scroll Keeper"
-      description="Keep the Desktop timeline position when you switch sessions. Settings are stored on the server and apply live."
+      description="Keep the Desktop timeline position when you switch sessions. Settings are stored on the server and shared by the Desktop. Changes apply live."
     >
       <Show when={props.error()}>
         {(message) => (
           <ui.SettingsSection title="Connection">
-            <ui.SettingsRow title="Shared settings unavailable" description={message()}>
+            <ui.SettingsRow title="Server unavailable" description={message()}>
               <ui.Button size="small" onClick={props.refresh}>
                 Retry
               </ui.Button>
@@ -85,6 +91,7 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
             onChange={(enabled) => props.save({ ...props.settings(), enabled })}
           />
         </ui.SettingsRow>
+        <Show when={props.settings().enabled}>
         <ui.SettingsRow
           id="scroll-keeper-preserve-new-output"
           title="Preserve on new output"
@@ -133,20 +140,11 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
             onChange={(persistAcrossReload) => props.save({ ...props.settings(), persistAcrossReload })}
           />
         </ui.SettingsRow>
-        <ui.SettingsRow
-          id="scroll-keeper-debug"
-          title="Debug logging"
-          description="Write [scroll-keeper] lines to the Desktop renderer log."
-        >
-          <ui.Switch
-            label="Debug logging"
-            hideLabel
-            checked={props.settings().debug}
-            onChange={(debug) => props.save({ ...props.settings(), debug })}
-          />
-        </ui.SettingsRow>
+        </Show>
       </ui.SettingsSection>
 
+      <Show when={props.settings().enabled}>
+        <>
       <ui.SettingsSection title="Saved positions">
         <ui.SettingsRow
           id="scroll-keeper-count"
@@ -203,15 +201,51 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
         </ui.SettingsRow>
       </ui.SettingsSection>
 
+      <DebugSection
+        debug={() => props.settings().debug}
+        onToggle={(debug) => props.save({ ...props.settings(), debug })}
+        info={debugInfo}
+        onClear={async () => {
+          await debug.clear()
+          setDebugInfo(await debug.info())
+        }}
+      />
+
       <ui.SettingsSection title="Reset">
         <ui.SettingsRow
           id="scroll-keeper-reset"
           title="Reset settings"
-          description="Restore the default settings. Saved positions are not cleared."
+          description="Restore the built-in settings. Saved positions are kept."
         >
-          <ui.Button size="small" onClick={props.reset}>
+          <ui.Button
+            size="small"
+            onClick={() => {
+              void plugin.dialogs
+                .confirm({
+                  title: "Reset settings?",
+                  description: "Restore the built-in settings. Saved positions are kept.",
+                  confirm: "Reset",
+                  danger: true,
+                })
+                .then((confirmed) => {
+                  if (confirmed) props.reset()
+                })
+            }}
+          >
             Reset
           </ui.Button>
+        </ui.SettingsRow>
+      </ui.SettingsSection>
+        </>
+      </Show>
+
+      <ui.SettingsSection title="About">
+        <ui.SettingsRow
+          id="scroll-keeper-version"
+          title="Version"
+          description="Installed Scroll Keeper plugin version."
+        >
+          <span>{`v${PLUGIN_VERSION}`}</span>
         </ui.SettingsRow>
       </ui.SettingsSection>
     </ui.SettingsLayout>
