@@ -1,4 +1,4 @@
-import { Command, Plugin, SettingsPage, Store } from "@opencode/plugin/gui"
+import { Command, Plugin, SettingsPage, Store, Style } from "@opencode/plugin/gui"
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createScrollKeeper } from "./keeper"
 import { ScrollMemorySchema } from "./memory"
@@ -6,6 +6,21 @@ import { createSettingsSync } from "./settings-client"
 import { sanitizeSettings } from "./settings"
 import { createDebugClient } from "./debug-client"
 import { PluginSettingsPage } from "./settings-page"
+
+// The placement row carries a long explanation, so its control would otherwise
+// sit in the vertical middle of the row. Match the controls of the other rows
+// and keep the select at the top, next to its title.
+const SETTINGS_CSS = `
+[data-component="settings-row"]:has(.scroll-keeper-placement) {
+  align-items: flex-start;
+}
+[data-component="settings-row"]:has(.scroll-keeper-placement) [data-slot="settings-row-control"] {
+  padding-top: 1px;
+}
+[data-slot="settings-row-control"] [data-component="select-v2"] {
+  max-width: 100%;
+}
+`
 
 export default Plugin.define({
   stores: {
@@ -39,12 +54,23 @@ export default Plugin.define({
     const keeper = createScrollKeeper({
       enabled: () => settings().enabled,
       debug: () => settings().debug,
-      preserveOnNewOutput: () => settings().preserveOnNewOutput,
+      bottomPlacement: () => settings().bottomPlacement,
       followOnSend: () => settings().followOnSend,
       restoreOnReopen: () => settings().restoreOnReopen,
       persistAcrossReload: () => settings().persistAcrossReload,
       pruneRetention: () => settings().pruneRetention,
-      session: () => ctx.sessions.current(),
+      session: () => {
+        const current = ctx.sessions.current()
+        if (!current) return undefined
+        const messages = current.server.data.session.message.list(current.id)
+        const lastUser = messages.findLast((message) => message.type === "user")
+        return {
+          key: current.key,
+          visit: current.visit,
+          idle: current.server.data.session.status(current.id) === "idle",
+          lastUserMessageID: lastUser?.id,
+        }
+      },
       memory: {
         read: () => ctx.stores.memory.value.entries,
         write: (entries) =>
@@ -73,6 +99,8 @@ export default Plugin.define({
         debug.error("prompt subscription failed", cause)
       }
     })
+
+    ctx.add(Style, SETTINGS_CSS)
 
     ctx.add(SettingsPage, {
       id: "scroll-keeper",

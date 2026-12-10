@@ -1,11 +1,11 @@
 import { Rpc } from "@opencode/plugin/rpc"
-import { RETENTIONS } from "./settings"
+import { BOTTOM_PLACEMENTS, RETENTIONS } from "./settings"
 
 const Settings = {
   type: "object",
   properties: {
     enabled: { type: "boolean" },
-    preserveOnNewOutput: { type: "boolean" },
+    bottomPlacement: { type: "string", enum: [...BOTTOM_PLACEMENTS] },
     followOnSend: { type: "boolean" },
     restoreOnReopen: { type: "boolean" },
     persistAcrossReload: { type: "boolean" },

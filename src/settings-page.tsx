@@ -2,7 +2,12 @@ import { Show, createSignal, type Accessor } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
 import { createDebugClient, type DebugInfo } from "./debug-client"
 import { DebugSection } from "./debug-section"
-import { RETENTION_OPTIONS, type PluginSettings, type Retention } from "./settings"
+import {
+  BOTTOM_PLACEMENT_OPTIONS,
+  RETENTION_OPTIONS,
+  type PluginSettings,
+  type Retention,
+} from "./settings"
 import { PLUGIN_VERSION } from "./version"
 
 const ISSUE = "https://github.com/anomalyco/opencode/issues/55699"
@@ -64,7 +69,7 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
   return (
     <ui.SettingsLayout
       title="Scroll Keeper"
-      description="Keep the Desktop timeline position when you switch sessions. Settings are stored on the server and shared by the Desktop. Changes apply live."
+      description="Keep the Desktop timeline position when you switch sessions, and choose what happens when a session opens at the end. Settings are stored on the server and shared by the Desktop. Changes apply live."
     >
       <Show when={props.error()}>
         {(message) => (
@@ -82,7 +87,7 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
         <ui.SettingsRow
           id="scroll-keeper-enabled"
           title="Enabled"
-          description="Restore the previous timeline position when returning to a session."
+          description="Keep the Desktop timeline position when you switch sessions. Turning this off stops all automatic placement and saving."
         >
           <ui.Switch
             label="Enabled"
@@ -92,60 +97,82 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
           />
         </ui.SettingsRow>
         <Show when={props.settings().enabled}>
-        <ui.SettingsRow
-          id="scroll-keeper-preserve-new-output"
-          title="Preserve on new output"
-          description="When you left at the bottom and the session received new output, return to where you were instead of jumping to the newest content. Scrolled-up positions are always preserved."
-        >
-          <ui.Switch
-            label="Preserve on new output"
-            hideLabel
-            checked={props.settings().preserveOnNewOutput}
-            onChange={(preserveOnNewOutput) => props.save({ ...props.settings(), preserveOnNewOutput })}
-          />
-        </ui.SettingsRow>
-        <ui.SettingsRow
-          id="scroll-keeper-follow-on-send"
-          title="Follow on send"
-          description="When you send a prompt while scrolled up, jump to the newest content and follow the reply. Off leaves the app's own behavior unchanged."
-        >
-          <ui.Switch
-            label="Follow on send"
-            hideLabel
-            checked={props.settings().followOnSend}
-            onChange={(followOnSend) => props.save({ ...props.settings(), followOnSend })}
-          />
-        </ui.SettingsRow>
-        <ui.SettingsRow
-          id="scroll-keeper-restore-on-reopen"
-          title="Restore on reopen"
-          description="Also restore on Home → Back, reload and a fresh open. Off restores only on a direct switch between sessions."
-        >
-          <ui.Switch
-            label="Restore on reopen"
-            hideLabel
-            checked={props.settings().restoreOnReopen}
-            onChange={(restoreOnReopen) => props.save({ ...props.settings(), restoreOnReopen })}
-          />
-        </ui.SettingsRow>
-        <ui.SettingsRow
-          id="scroll-keeper-persist"
-          title="Persist across reloads"
-          description="Save new positions in the app storage so they survive a reload. Positions are shared by all Desktop windows; existing ones stay until you prune them."
-        >
-          <ui.Switch
-            label="Persist across reloads"
-            hideLabel
-            checked={props.settings().persistAcrossReload}
-            onChange={(persistAcrossReload) => props.save({ ...props.settings(), persistAcrossReload })}
-          />
-        </ui.SettingsRow>
+          <ui.SettingsRow
+            id="scroll-keeper-bottom-placement"
+            title="When at the bottom"
+            description={
+              <div>
+                <div>
+                  Where to land when a session opens at the end or has no saved position. Mid-reply positions are always
+                  restored exactly.
+                </div>
+                <div style={{ "margin-top": "6px" }}>
+                  <div>
+                    <strong>Follow newest</strong> — show the latest content.
+                  </div>
+                  <div>
+                    <strong>Keep my position</strong> — stay where you were when new output arrived; with no new output,
+                    open at the end.
+                  </div>
+                  <div>
+                    <strong>Start of the last turn</strong> — align the last prompt when the turn is taller than the
+                    window; shorter turns open at the end. While a reply is running, follow the newest content.
+                  </div>
+                </div>
+              </div>
+            }
+          >
+            <div class="scroll-keeper-placement">
+              <ui.Select
+                options={BOTTOM_PLACEMENT_OPTIONS}
+                value={props.settings().bottomPlacement}
+                onChange={(bottomPlacement) => props.save({ ...props.settings(), bottomPlacement })}
+                label="When at the bottom"
+              />
+            </div>
+          </ui.SettingsRow>
+          <ui.SettingsRow
+            id="scroll-keeper-follow-on-send"
+            title="Follow on send"
+            description="When you send a prompt while scrolled up, jump to the newest content and follow the reply. This takes precedence over “When at the bottom” at send time."
+          >
+            <ui.Switch
+              label="Follow on send"
+              hideLabel
+              checked={props.settings().followOnSend}
+              onChange={(followOnSend) => props.save({ ...props.settings(), followOnSend })}
+            />
+          </ui.SettingsRow>
+          <ui.SettingsRow
+            id="scroll-keeper-restore-on-reopen"
+            title="Apply on reopen"
+            description="Also apply the position on Home → Back, reload and a fresh open. Off applies only when switching directly between sessions."
+          >
+            <ui.Switch
+              label="Apply on reopen"
+              hideLabel
+              checked={props.settings().restoreOnReopen}
+              onChange={(restoreOnReopen) => props.save({ ...props.settings(), restoreOnReopen })}
+            />
+          </ui.SettingsRow>
         </Show>
       </ui.SettingsSection>
 
       <Show when={props.settings().enabled}>
         <>
       <ui.SettingsSection title="Saved positions">
+        <ui.SettingsRow
+          id="scroll-keeper-persist"
+          title="Save across reloads"
+          description="Save new positions in the app storage so they survive a reload. Shared by all Desktop windows. Turning this off stops new saves; existing positions stay until you prune them."
+        >
+          <ui.Switch
+            label="Save across reloads"
+            hideLabel
+            checked={props.settings().persistAcrossReload}
+            onChange={(persistAcrossReload) => props.save({ ...props.settings(), persistAcrossReload })}
+          />
+        </ui.SettingsRow>
         <ui.SettingsRow
           id="scroll-keeper-count"
           title="Saved sessions"
@@ -158,14 +185,12 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
           title="Prune older than"
           description="Positions older than this are removed when you press Prune. Everything removes all; Never disables pruning."
         >
-          <div style={{ width: "200px" }}>
-            <ui.Select
-              options={RETENTION_OPTIONS}
-              value={retention()}
-              onChange={(value) => props.save({ ...props.settings(), pruneRetention: value })}
-              label="Prune older than"
-            />
-          </div>
+          <ui.Select
+            options={RETENTION_OPTIONS}
+            value={retention()}
+            onChange={(value) => props.save({ ...props.settings(), pruneRetention: value })}
+            label="Prune older than"
+          />
         </ui.SettingsRow>
         <ui.SettingsRow
           id="scroll-keeper-prune"

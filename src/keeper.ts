@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, type Accessor } from "solid-js"
+import { createEffect, on, onCleanup, type Accessor } from "solid-js"
 import {
   SCROLL_EPSILON,
   STABLE_FRAMES,
@@ -7,14 +7,16 @@ import {
   isAtBottom,
   pruneBefore,
   reachable,
-  shouldRestore,
   type Saved,
 } from "./anchor"
-import { retentionCutoff, type Retention } from "./settings"
+import { resolveOpenAction } from "./placement"
+import { retentionCutoff, type BottomPlacement, type Retention } from "./settings"
 import type { DebugClient } from "./debug-client"
 
 const TICK_MS = 200
 const RESTORE_DEADLINE_MS = 2_000
+const PLACEMENT_DEADLINE_MS = 4_000
+const SHORT_STABLE_FRAMES = 60
 const PERSIST_DEBOUNCE_MS = 500
 
 export type ScrollMemoryAdapter = {
@@ -25,13 +27,19 @@ export type ScrollMemoryAdapter = {
 export type ScrollKeeperOptions = {
   readonly enabled: Accessor<boolean>
   readonly debug: Accessor<boolean>
-  readonly preserveOnNewOutput: Accessor<boolean>
+  readonly bottomPlacement: Accessor<BottomPlacement>
   readonly followOnSend: Accessor<boolean>
   readonly restoreOnReopen: Accessor<boolean>
   readonly persistAcrossReload: Accessor<boolean>
   readonly pruneRetention: Accessor<Retention>
   /** The routed session, or undefined on Home and drafts. */
-  readonly session: () => { readonly key: string; readonly visit: object } | undefined
+  readonly session: () => {
+    readonly key: string
+    readonly visit: object
+    readonly idle: boolean
+    /** The newest prompt in the loaded transcript, when the session data has it. */
+    readonly lastUserMessageID: string | undefined
+  } | undefined
   readonly memory: ScrollMemoryAdapter
   readonly logger: DebugClient
 }
@@ -40,6 +48,8 @@ export type ScrollKeeper = {
   prune(): number
   /** A prompt was accepted in the active session; follow the newest content when the setting allows. */
   promptSent(key: string): void
+  /** Settings that change the opening action were loaded or edited. */
+  reconsider(): void
 }
 
 type Restore = {
@@ -47,6 +57,19 @@ type Restore = {
   deadline: number
   stable: number
   frame?: number
+  mode: "saved" | "placement"
+  /** The last turn's user message for a placement. */
+  target?: string
+  /** The hash route was already tried for this placement. */
+  hashTried?: boolean
+  /** The upward wheel that detaches the app's follow state was already sent. */
+  wheelSent?: boolean
+  /** Which way the fallback reveal walks when the target is not mounted. */
+  direction?: "up" | "down"
+  /** Frames the content height stayed stable while the turn was too short to align. */
+  shortStable?: number
+  /** The content height seen on the previous short-turn frame. */
+  shortHeight?: number
 }
 
 /**
@@ -152,15 +175,28 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
     return removed
   }
 
-  createEffect(() => {
-    if (options.enabled()) {
-      if (!running) running = start(options, saved, pending, schedule, flush)
-      return
-    }
+  createEffect(
+    on(
+      () => options.enabled(),
+      (enabled) => {
+        if (enabled) {
+          if (!running) running = start(options, saved, pending, schedule, flush)
+          return
+        }
 
-    running?.stop()
-    running = undefined
-  })
+        running?.stop()
+        running = undefined
+      },
+    ),
+  )
+
+  createEffect(
+    on(
+      () => options.bottomPlacement(),
+      () => running?.reconsider(),
+      { defer: true },
+    ),
+  )
 
   onCleanup(() => {
     running?.stop()
@@ -170,7 +206,11 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
     pending.clear()
   })
 
-  return { prune, promptSent: (key) => running?.prompt(key) }
+  return {
+    prune,
+    promptSent: (key) => running?.prompt(key),
+    reconsider: () => running?.reconsider(),
+  }
 }
 
 const WRITE_EPSILON = 0.5
@@ -181,6 +221,8 @@ function writeScrollTop(el: HTMLElement, top: number): void {
 }
 
 type Started = {
+  /** The opening setting changed; re-evaluate the active session. */
+  readonly reconsider: () => void
   /** A prompt was accepted in the active session. */
   readonly prompt: (key: string) => void
   readonly stop: () => void
@@ -202,6 +244,39 @@ function visibleTimelineViewport(): HTMLElement | undefined {
 function lastTimelineRowKey(el: HTMLElement): string | undefined {
   const rows = el.querySelectorAll<HTMLElement>("[data-timeline-key]")
   return rows.length > 0 ? rows[rows.length - 1]?.dataset.timelineKey : undefined
+}
+
+/** The last turn's user message, shared by every row in that turn. */
+function lastMessageID(el: HTMLElement): string | undefined {
+  const rows = el.querySelectorAll<HTMLElement>("[data-message-id]")
+  return rows.length > 0 ? rows[rows.length - 1]?.dataset.messageId : undefined
+}
+
+/** The sticky header the app subtracts when it scrolls a message into view. */
+function stickyInset(el: HTMLElement): number {
+  const sticky = el.querySelector<HTMLElement>("[data-session-title]")
+  return sticky instanceof HTMLElement ? sticky.offsetHeight : 0
+}
+
+function messageElement(id: string): HTMLElement | undefined {
+  return document.getElementById(`message-${id}`) ?? undefined
+}
+
+/**
+ * The app owns the `#message-<id>` permalink. Writing it and asking the router
+ * to read the new location reveals an unmounted prompt through its virtualizer;
+ * the viewport loop below remains the fallback when the router ignores it.
+ */
+function revealByHash(id: string): void {
+  try {
+    const hash = `#message-${id}`
+    const url = `${window.location.pathname}${window.location.search}${hash}`
+    window.history.replaceState(window.history.state, "", url)
+    window.dispatchEvent(new PopStateEvent("popstate"))
+    window.dispatchEvent(new Event("hashchange"))
+  } catch {
+    // The viewport's incremental reveal is the fallback.
+  }
 }
 
 function timelineRowAdjustment(el: HTMLElement, entry: Saved): number | undefined {
@@ -300,6 +375,8 @@ function start(
     restore = undefined
     log("restore finished", {
       key: current.key,
+      mode: current.mode,
+      target: current.target,
       reason,
       top: viewport ? Math.round(viewport.scrollTop) : undefined,
       height: viewport ? Math.round(viewport.scrollHeight - viewport.clientHeight) : undefined,
@@ -312,9 +389,127 @@ function start(
     finishRestore(reason)
   }
 
+  const runPlacement = (current: Restore) => {
+    if (restore !== current) return
+
+    if (!viewport || !viewport.isConnected) {
+      const next = visibleTimelineViewport()
+      if (next) setViewport(next)
+    }
+
+    const el = viewport
+    if (!el || activeKey !== current.key) return finishRestore("gone")
+    if (options.bottomPlacement() !== "last-turn") return finishRestore("placement changed")
+
+    if (performance.now() > current.deadline) {
+      if (el.isConnected && el.clientHeight > 0) {
+        const target = current.target ? messageElement(current.target) : undefined
+        if (!target) writeScrollTop(el, el.scrollHeight - el.clientHeight)
+        remember(current.key, el)
+      }
+      return finishRestore("timeout")
+    }
+
+    if (!el.isConnected || el.clientHeight === 0) {
+      current.frame = requestAnimationFrame(() => runPlacement(current))
+      return
+    }
+
+    const session = options.session()
+    if (!session) return finishRestore("gone")
+    if (!session.idle) {
+      const max = el.scrollHeight - el.clientHeight
+      if (max >= 1) {
+        el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))
+        writeScrollTop(el, max)
+        remember(current.key, el)
+      }
+      return finishRestore("session running")
+    }
+
+    if (!current.target) {
+      current.target = session.lastUserMessageID ?? lastMessageID(el)
+      if (!current.target) {
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+    }
+
+    const target = messageElement(current.target)
+    if (!target || !el.contains(target)) {
+      if (!current.hashTried) {
+        current.hashTried = true
+        log("placement reveal", { key: current.key, target: current.target, method: "hash" })
+        revealByHash(current.target)
+      } else {
+        const max = el.scrollHeight - el.clientHeight
+        current.direction ??= el.scrollTop <= 1 ? "down" : "up"
+        const before = el.scrollTop
+        writeScrollTop(
+          el,
+          current.direction === "down"
+            ? Math.min(max, before + el.clientHeight)
+            : Math.max(0, before - el.clientHeight),
+        )
+        if (Math.abs(el.scrollTop - before) < 1) {
+          current.direction = current.direction === "down" ? "up" : "down"
+        }
+      }
+      current.stable = 0
+      current.frame = requestAnimationFrame(() => runPlacement(current))
+      return
+    }
+
+    const max = el.scrollHeight - el.clientHeight
+    if (max < 1) {
+      current.frame = requestAnimationFrame(() => runPlacement(current))
+      return
+    }
+
+    const inset = stickyInset(el)
+    const box = el.getBoundingClientRect()
+    const targetTop = Math.max(0, target.getBoundingClientRect().top - box.top + el.scrollTop - inset)
+
+    if (targetTop > max + SCROLL_EPSILON) {
+      // The turn is shorter than the viewport, or its rows are still measuring.
+      // Keep the end visible; finish once the height stops growing.
+      writeScrollTop(el, max)
+      current.stable = 0
+      const height = el.scrollHeight
+      current.shortStable = current.shortHeight === height ? (current.shortStable ?? 0) + 1 : 0
+      current.shortHeight = height
+      if ((current.shortStable ?? 0) >= SHORT_STABLE_FRAMES) {
+        remember(current.key, el)
+        return finishRestore("short turn")
+      }
+      current.frame = requestAnimationFrame(() => runPlacement(current))
+      return
+    }
+
+    if (!current.wheelSent) {
+      current.wheelSent = true
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true, cancelable: true }))
+    }
+
+    writeScrollTop(el, targetTop)
+
+    const messageTop = target.getBoundingClientRect().top - el.getBoundingClientRect().top - inset
+    const aligned =
+      Math.abs(el.scrollTop - targetTop) <= SCROLL_EPSILON && Math.abs(messageTop) <= SCROLL_EPSILON
+
+    current.stable = aligned ? current.stable + 1 : 0
+    if (current.stable >= STABLE_FRAMES) {
+      remember(current.key, el)
+      return finishRestore("stable")
+    }
+
+    current.frame = requestAnimationFrame(() => runPlacement(current))
+  }
+
   const runRestore = () => {
     const current = restore
     if (!current) return
+    if (current.mode === "placement") return runPlacement(current)
 
     if (!viewport || !viewport.isConnected) {
       const next = visibleTimelineViewport()
@@ -349,8 +544,13 @@ function start(
     }
 
     if (entry.atBottom) {
-      if (!options.preserveOnNewOutput()) return finishRestore("follow new output")
-      if (!hasNewOutput(entry, lastTimelineRowKey(el), max)) return finishRestore("no new output")
+      const placement = options.bottomPlacement()
+      if (placement === "follow") return finishRestore("follow new output")
+      if (placement === "keep") {
+        if (!hasNewOutput(entry, lastTimelineRowKey(el), max)) return finishRestore("no new output")
+      } else {
+        return finishRestore("placement")
+      }
     }
 
     applyTimelineRestore(el, entry)
@@ -366,18 +566,44 @@ function start(
   }
 
   const scheduleRestore = (key: string) => {
+    cancelRestore("reschedule")
+
     const entry = saved.get(key)
-    if (!entry) {
-      log("restore skipped", { key, reason: "no saved position" })
-      return
-    }
-    if (!shouldRestore(entry) && !options.preserveOnNewOutput()) {
-      log("restore skipped", { key, reason: "at bottom" })
+    const idle = options.session()?.idle ?? true
+    const placement = options.bottomPlacement()
+    const action = resolveOpenAction({ placement, saved: entry, idle })
+
+    log("open action", {
+      key,
+      placement,
+      idle,
+      action,
+      atBottom: entry?.atBottom,
+    })
+
+    if (action === "end") return
+
+    if (action === "place-last-turn") {
+      const current: Restore = {
+        key,
+        deadline: performance.now() + PLACEMENT_DEADLINE_MS,
+        stable: 0,
+        mode: "placement",
+      }
+      restore = current
+      current.frame = requestAnimationFrame(() => runPlacement(current))
+      log("placement scheduled", { key })
       return
     }
 
-    cancelRestore("reschedule")
-    restore = { key, deadline: performance.now() + RESTORE_DEADLINE_MS, stable: 0 }
+    if (!entry) return
+
+    restore = {
+      key,
+      deadline: performance.now() + RESTORE_DEADLINE_MS,
+      stable: 0,
+      mode: "saved",
+    }
     restore.frame = requestAnimationFrame(runRestore)
     log("restore scheduled", {
       key,
@@ -386,6 +612,7 @@ function start(
       last: entry.lastRowKey,
       delta: entry.delta === undefined ? undefined : Math.round(entry.delta),
       savedAt: entry.savedAt,
+      action,
     })
   }
 
@@ -448,6 +675,7 @@ function start(
     }
 
     if (!directSwitch && !options.restoreOnReopen()) {
+      cancelRestore("reopen")
       log("restore skipped", { key, reason: "reopen" })
       return
     }
@@ -460,6 +688,10 @@ function start(
   tick = setInterval(sync, TICK_MS)
 
   return {
+    reconsider: () => {
+      if (!activeKey) return
+      scheduleRestore(activeKey)
+    },
     prompt: (key) => {
       if (!options.followOnSend()) return
 

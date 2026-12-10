@@ -10,6 +10,7 @@
     "src/gui.tsx",
     "src/settings-page.tsx",
     "src/keeper.ts",
+    "src/placement.ts",
     "src/anchor.ts",
     "src/memory.ts",
     "src/settings.ts",
