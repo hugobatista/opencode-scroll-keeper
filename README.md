@@ -5,24 +5,17 @@
 [![npm](https://img.shields.io/npm/v/opencode-scroll-keeper.svg)](https://www.npmjs.com/package/opencode-scroll-keeper)
 [![Check my other OpenCode addons](https://img.shields.io/badge/Check_my_other-OpenCode_addons-1f6feb?logo=opencode&logoColor=white)](https://github.com/stars/hugobatista/lists/my-opencode-addons)
 
-Keep the OpenCode Desktop timeline where you left it when you switch sessions.
-It saves the row you were reading and restores it when you come back. You can
-also make a session open at the start of its last turn when that turn is longer
-than the window. Settings are stored by the plugin's server and edited in the
-Desktop settings page.
+Persistent, configurable timeline memory for OpenCode Desktop.
 
-> **Workaround, not a fix.** This plugin is a DOM shim for
-> [anomalyco/opencode#55699](https://github.com/anomalyco/opencode/issues/55699)
-> and the initial-placement request in
-> [anomalyco/opencode#54572](https://github.com/anomalyco/opencode/issues/54572).
-> The real fix belongs in the app. Until it lands, this keeps the place you were
-> reading and offers the opt-in **Start of the last turn** placement.
+Remember where you were reading, restore it when you return, and choose where a
+session opens when it is at the end. Positions survive reloads and are shared by
+every Desktop window.
 
-The [upstream fix](https://github.com/anomalyco/opencode/pull/64615) covers the
-base switch. This plugin additionally persists positions across reloads and
-Desktop windows, lets you choose how new output, reopens and the start of the
-last turn behave, and prunes old positions by retention. It remains a DOM shim;
-disable it when the app's own fix is enough.
+> **A compatibility layer with its own value.** The Desktop timeline still has
+> gaps that this plugin fills today. It also adds capabilities the app does not
+> expose today: positions that survive reloads and are shared by every Desktop
+> window, a placement policy for the end of a session, retention pruning, and a
+> debug log. Disable it when the app's own behavior is enough.
 
 ## Features
 
@@ -48,6 +41,17 @@ disable it when the app's own fix is enough.
 - **Row anchor + delta:** stores the first visible timeline row and its offset,
   not only `scrollTop`, so rows that re-measure while you are away keep their
   place.
+
+## Beyond the upstream fix
+
+- **Persistent memory.** Positions survive reloads and are shared by all Desktop
+  windows.
+- **Placement policy.** Choose Follow newest, Keep my position, or Start of the
+  last turn.
+- **Defined edge cases.** New output, sending, reopens, short turns and running
+  sessions have explicit behavior.
+- **Maintenance.** Prune old positions by retention, and use the file-backed
+  debug log to diagnose the DOM shim.
 
 ## Requirements
 
@@ -155,9 +159,9 @@ all Desktop windows. **Prune** removes positions older than `pruneRetention`:
 Pruning is manual. There is no fixed entry cap; the retention setting is the
 control. Prune also cleans the durable store.
 
-## The problem
+## Upstream context
 
-OpenCode Desktop v2 loses the timeline position on every session switch:
+Desktop v2 can lose the timeline position on every session switch:
 
 1. Open a long session and scroll up, away from the bottom.
 2. Switch to another session, for example to approve a permission.
@@ -165,7 +169,10 @@ OpenCode Desktop v2 loses the timeline position on every session switch:
 4. The timeline opens at the newest content instead of the row you were reading.
 
 The follow state starts fresh for each session, and the activation path scrolls
-to the end. Nothing stores the viewport per session.
+to the end. Nothing stores the viewport per session. The
+[upstream fix](https://github.com/anomalyco/opencode/pull/64615) covers the base
+switch; this plugin remains useful for persistent memory and placement policy
+when the app's own behavior is not enough.
 
 Upstream references:
 
