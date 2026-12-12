@@ -11,7 +11,12 @@ import {
 } from "./anchor"
 import { resolveOpenAction } from "./placement"
 import { startRevealWait, stepRevealWait, type RevealWait } from "./reveal"
-import { holdOffset, resolveStreamAction } from "./stream"
+import {
+  holdOffset,
+  nextHoldTarget,
+  resolveStreamAction,
+  streamSettled,
+} from "./stream"
 import {
   isLastTurnPlacement,
   retentionCutoff,
@@ -30,6 +35,8 @@ const PERSIST_DEBOUNCE_MS = 500
 const HOLD_TARGET_GRACE_MS = 1_000
 /** How long a hold waits for a just-sent prompt to start before treating the session as idle. */
 const HOLD_IDLE_GRACE_MS = 2_000
+/** How long a hold survives a timeline that is unmounted, so a layout change can bring it back. */
+const HOLD_VIEWPORT_GRACE_MS = 2_000
 /** Frames a hold walks the viewport looking for an unmounted prompt before it stops. */
 const HOLD_REVEAL_FRAMES = 120
 
@@ -130,9 +137,17 @@ type Hold = {
   offset?: number
   /** The last large correction, so a fighting app does not flood the log. */
   correctedAt?: number
+  /** When the viewport disappeared, so a transient layout change has time to return. */
+  viewportGoneAt?: number
   /** The last action logged, so a steady hold does not flood the log. */
   logged?: "follow" | "hold"
   frame?: number
+}
+
+/** How a hold's target was found. */
+type HoldTargetFlags = {
+  readonly awaiting?: boolean
+  readonly source?: "event" | "data"
 }
 
 /**
@@ -783,12 +798,9 @@ function start(
     writeScrollTop(el, el.scrollHeight - el.clientHeight)
   }
 
-  const setHoldTarget = (
-    current: Hold,
-    target: string,
-    awaiting = false,
-    source: "event" | "data" = "data",
-  ) => {
+  const setHoldTarget = (current: Hold, target: string, flags: HoldTargetFlags = {}) => {
+    const awaiting = flags.awaiting ?? false
+    const source = flags.source ?? "data"
     if (target === current.target) {
       current.awaiting = awaiting
       if (source === "event") current.targetSource = "event"
@@ -810,6 +822,10 @@ function start(
     current.logged = undefined
   }
 
+  const scheduleHold = (current: Hold) => {
+    current.frame = requestAnimationFrame(() => runHold(current))
+  }
+
   const runHold = (current: Hold) => {
     if (hold !== current) return
 
@@ -818,50 +834,75 @@ function start(
       if (next) setViewport(next)
     }
 
-    const el = viewport
-    if (!el || activeKey !== current.key) return cancelHold("gone")
+    if (activeKey !== current.key) return cancelHold("gone")
     if (options.streamPlacement() !== "start") return cancelHold("setting changed")
 
     const session = options.session()
     if (!session || session.key !== current.key) return cancelHold("session changed")
     if (!session.idle) current.sawRunning = true
+
     // The inbox event can arrive before the server reports the session running,
     // so an idle status only ends the hold once it has actually run.
-    const settled =
-      session.idle && (current.sawRunning || performance.now() - current.startedAt > HOLD_IDLE_GRACE_MS)
+    const settled = streamSettled({
+      idle: session.idle,
+      sawRunning: current.sawRunning,
+      startedAt: current.startedAt,
+      now: performance.now(),
+      grace: HOLD_IDLE_GRACE_MS,
+    })
 
-    if (!el.isConnected || el.clientHeight === 0) {
+    const el = viewport
+    if (!el || !el.isConnected) {
+      // A layout change can unmount the timeline for a moment. Keep the hold
+      // through it, but not forever.
+      current.viewportGoneAt ??= performance.now()
       if (settled) return cancelHold("idle")
-      current.frame = requestAnimationFrame(() => runHold(current))
+      if (performance.now() - current.viewportGoneAt > HOLD_VIEWPORT_GRACE_MS) return cancelHold("gone")
+      scheduleHold(current)
+      return
+    }
+    current.viewportGoneAt = undefined
+
+    if (el.clientHeight === 0) {
+      if (settled) return cancelHold("idle")
+      scheduleHold(current)
       return
     }
 
     const max = el.scrollHeight - el.clientHeight
     if (max < 1) {
       if (settled) return cancelHold("idle")
-      current.frame = requestAnimationFrame(() => runHold(current))
+      scheduleHold(current)
+      return
+    }
+
+    if (timelineContentHidden(el)) {
+      // A cold mount hides the rows until they are measured. A rect read or a
+      // reveal move now would work on estimates.
+      if (settled) return cancelHold("idle")
+      scheduleHold(current)
       return
     }
 
     // The inbox event gives the prompt id before the session data catches up.
-    // Use the data only when the hold has no target, or as a late fallback.
-    // Do not guess from the DOM: at the end of the previous turn, the last
-    // message belongs to that turn, not to the one that just started.
-    if (!current.target) {
-      const fallback = session.lastUserMessageID
-      if (fallback) setHoldTarget(current, fallback)
-    } else if (current.targetSource === "data") {
-      // A data target changes only when a newer prompt is added: it belongs at
-      // the end, so follow it rather than walking the viewport to find it.
-      const newest = session.lastUserMessageID
-      if (newest && newest !== current.target) setHoldTarget(current, newest, true)
-    } else if (
-      !current.awaiting &&
-      !messageElement(current.target) &&
-      performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS
-    ) {
-      const fallback = session.lastUserMessageID
-      if (fallback && fallback !== current.target) setHoldTarget(current, fallback, true)
+    // Resolve the target without guessing from the DOM at the end of the
+    // previous turn: the last message there belongs to that turn.
+    const previousTarget = current.target
+    const mounted = previousTarget ? messageElement(previousTarget) : undefined
+    const nextTarget = nextHoldTarget({
+      current: previousTarget,
+      source: current.targetSource,
+      awaiting: current.awaiting ?? false,
+      mounted: mounted !== undefined && el.contains(mounted),
+      age: performance.now() - (current.targetAt ?? 0),
+      grace: HOLD_TARGET_GRACE_MS,
+      newest: session.lastUserMessageID,
+    })
+    if (nextTarget) {
+      setHoldTarget(current, nextTarget.id, {
+        awaiting: nextTarget.awaiting,
+        source: nextTarget.source,
+      })
     }
 
     const targetId = current.target
@@ -881,11 +922,11 @@ function start(
         remember(current.key, el)
         return cancelHold("idle")
       }
-      current.frame = requestAnimationFrame(() => runHold(current))
+      scheduleHold(current)
       return
     }
 
-    const target = messageElement(targetId)
+    const target = targetId === previousTarget ? mounted : messageElement(targetId)
     if (!target || !el.contains(target)) {
       if (settled) {
         followEnd(el, current)
@@ -904,7 +945,7 @@ function start(
         if (performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS) {
           current.awaiting = false
         }
-        current.frame = requestAnimationFrame(() => runHold(current))
+        scheduleHold(current)
         return
       }
 
@@ -914,7 +955,7 @@ function start(
         current.reveal = startRevealWait(el.scrollTop, performance.now())
         log("hold reveal", { key: current.key, target: targetId, method: "hash" })
         revealByHash(targetId)
-        current.frame = requestAnimationFrame(() => runHold(current))
+        scheduleHold(current)
         return
       }
 
@@ -922,7 +963,7 @@ function start(
         const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
         current.reveal = step.action === "wait" ? step.wait : undefined
         if (step.action === "wait") {
-          current.frame = requestAnimationFrame(() => runHold(current))
+          scheduleHold(current)
           return
         }
         log("hold wait over", { key: current.key, reason: step.reason })
@@ -941,7 +982,7 @@ function start(
             tries: current.revealTries,
           })
         }
-        current.frame = requestAnimationFrame(() => runHold(current))
+        scheduleHold(current)
         return
       }
 
@@ -962,7 +1003,7 @@ function start(
         current.logged = "follow"
         log("hold follow", { key: current.key, target: targetId, reason: "target not mounted" })
       }
-      current.frame = requestAnimationFrame(() => runHold(current))
+      scheduleHold(current)
       return
     }
 
@@ -991,7 +1032,7 @@ function start(
         remember(current.key, el)
         return cancelHold("idle")
       }
-      current.frame = requestAnimationFrame(() => runHold(current))
+      scheduleHold(current)
       return
     }
 
@@ -1037,7 +1078,7 @@ function start(
       return cancelHold("idle")
     }
 
-    current.frame = requestAnimationFrame(() => runHold(current))
+    scheduleHold(current)
   }
 
   const startHold = (key: string, target?: string) => {
@@ -1048,7 +1089,7 @@ function start(
 
     const active = hold?.key === key ? hold : undefined
     if (active) {
-      if (target) setHoldTarget(active, target, true, "event")
+      if (target) setHoldTarget(active, target, { awaiting: true, source: "event" })
       // A new prompt starts a new wait. The status can still say idle for a
       // moment after enqueue or delivery, so do not end the hold on it.
       active.startedAt = performance.now()
@@ -1063,9 +1104,9 @@ function start(
       sawRunning: !(options.session()?.idle ?? true),
     }
     hold = current
-    if (target) setHoldTarget(current, target, true, "event")
+    if (target) setHoldTarget(current, target, { awaiting: true, source: "event" })
     log("hold started", { key, target })
-    current.frame = requestAnimationFrame(() => runHold(current))
+    scheduleHold(current)
   }
 
   const scheduleRestore = (key: string, allowHold = true) => {
@@ -1142,15 +1183,20 @@ function start(
     // adopts it; saving then would overwrite the held position with the new one.
     const current = options.session()
     if (!current || current.key !== activeKey || current.visit !== activeVisit) return
+    // A cold mount hides the virtual rows while it measures them; their rects
+    // are estimates and would save a bogus row and delta.
+    if (timelineContentHidden(viewport)) return
 
     if (hold?.key === activeKey && hold.held) {
       const max = viewport.scrollHeight - viewport.clientHeight
-      // A jump to the end far below the held start is the app's Jump to latest,
-      // even when its pointer or key intent did not reach the viewport.
+      // A jump to the end more than a viewport below the held start is the
+      // app's Jump to latest, even when its pointer or key intent did not reach
+      // the viewport. A full viewport avoids mistaking one fast frame of
+      // streamed growth for that jump.
       if (
         hold.offset !== undefined &&
         isAtBottom(viewport.scrollTop, max) &&
-        viewport.scrollTop > hold.offset + viewport.clientHeight / 2
+        viewport.scrollTop > hold.offset + viewport.clientHeight
       ) {
         cancelHold("end")
         remember(activeKey, viewport)

@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test"
 import {
   BOTTOM_PLACEMENTS,
+  BOTTOM_PLACEMENT_OPTIONS,
   DEFAULT_SETTINGS,
   STREAM_PLACEMENTS,
+  STREAM_PLACEMENT_OPTIONS,
   isLastTurnPlacement,
   sanitizeSettings,
   settingsFromEnvelope,
@@ -53,6 +55,11 @@ test("accepts every stream placement", () => {
   for (const placement of STREAM_PLACEMENTS) {
     expect(sanitizeSettings({ streamPlacement: placement }).streamPlacement).toBe(placement)
   }
+})
+
+test("every placement has an option, in order", () => {
+  expect(BOTTOM_PLACEMENT_OPTIONS.map((option) => option.value)).toEqual([...BOTTOM_PLACEMENTS])
+  expect(STREAM_PLACEMENT_OPTIONS.map((option) => option.value)).toEqual([...STREAM_PLACEMENTS])
 })
 
 test("recognizes both last-turn placements", () => {
