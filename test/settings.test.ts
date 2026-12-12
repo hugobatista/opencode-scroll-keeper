@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import {
   BOTTOM_PLACEMENTS,
   DEFAULT_SETTINGS,
+  STREAM_PLACEMENTS,
   isLastTurnPlacement,
   sanitizeSettings,
   settingsFromEnvelope,
@@ -16,7 +17,7 @@ test("keeps valid values and drops unknown fields", () => {
     sanitizeSettings({
       enabled: false,
       bottomPlacement: "last-turn",
-      followOnSend: true,
+      streamPlacement: "start",
       restoreOnReopen: false,
       persistAcrossReload: false,
       pruneRetention: "90d",
@@ -26,7 +27,7 @@ test("keeps valid values and drops unknown fields", () => {
   ).toEqual({
     enabled: false,
     bottomPlacement: "last-turn",
-    followOnSend: true,
+    streamPlacement: "start",
     restoreOnReopen: false,
     persistAcrossReload: false,
     pruneRetention: "90d",
@@ -34,8 +35,8 @@ test("keeps valid values and drops unknown fields", () => {
   })
 })
 
-test("defaults follow on send off", () => {
-  expect(DEFAULT_SETTINGS.followOnSend).toBe(false)
+test("defaults to keeping the position while a reply streams", () => {
+  expect(DEFAULT_SETTINGS.streamPlacement).toBe("keep")
 })
 
 test("defaults to keeping the position", () => {
@@ -45,6 +46,12 @@ test("defaults to keeping the position", () => {
 test("accepts every bottom placement", () => {
   for (const placement of BOTTOM_PLACEMENTS) {
     expect(sanitizeSettings({ bottomPlacement: placement }).bottomPlacement).toBe(placement)
+  }
+})
+
+test("accepts every stream placement", () => {
+  for (const placement of STREAM_PLACEMENTS) {
+    expect(sanitizeSettings({ streamPlacement: placement }).streamPlacement).toBe(placement)
   }
 })
 
@@ -58,22 +65,31 @@ test("falls back for an unknown bottom placement", () => {
   expect(sanitizeSettings({ bottomPlacement: "bottom" }).bottomPlacement).toBe(DEFAULT_SETTINGS.bottomPlacement)
 })
 
+test("falls back for an unknown stream placement", () => {
+  expect(sanitizeSettings({ streamPlacement: "bottom" }).streamPlacement).toBe(DEFAULT_SETTINGS.streamPlacement)
+})
+
 test("migrates the old preserve on new output setting", () => {
   expect(sanitizeSettings({ preserveOnNewOutput: true }).bottomPlacement).toBe("keep")
   expect(sanitizeSettings({ preserveOnNewOutput: false }).bottomPlacement).toBe("follow")
 })
 
-test("prefers the new setting over the old one", () => {
+test("migrates the old follow on send setting", () => {
+  expect(sanitizeSettings({ followOnSend: true }).streamPlacement).toBe("follow")
+  expect(sanitizeSettings({ followOnSend: false }).streamPlacement).toBe("keep")
+  expect(sanitizeSettings({ followOnSend: "yes" }).streamPlacement).toBe(DEFAULT_SETTINGS.streamPlacement)
+  expect(sanitizeSettings({ streamPlacement: "bottom", followOnSend: true }).streamPlacement).toBe("follow")
+})
+
+test("prefers the new settings over the old ones", () => {
   expect(
     sanitizeSettings({ preserveOnNewOutput: true, bottomPlacement: "last-turn" }).bottomPlacement,
   ).toBe("last-turn")
   expect(
     sanitizeSettings({ preserveOnNewOutput: false, bottomPlacement: "keep" }).bottomPlacement,
   ).toBe("keep")
-})
-
-test("falls back for a non-boolean follow on send", () => {
-  expect(sanitizeSettings({ followOnSend: "yes" }).followOnSend).toBe(false)
+  expect(sanitizeSettings({ followOnSend: true, streamPlacement: "start" }).streamPlacement).toBe("start")
+  expect(sanitizeSettings({ followOnSend: false, streamPlacement: "follow" }).streamPlacement).toBe("follow")
 })
 
 test("falls back for an unknown retention", () => {
@@ -86,7 +102,7 @@ test("reads the RPC envelope", () => {
       settings: {
         enabled: true,
         bottomPlacement: "follow",
-        followOnSend: true,
+        streamPlacement: "follow",
         restoreOnReopen: true,
         persistAcrossReload: true,
         pruneRetention: "1y",
@@ -96,7 +112,7 @@ test("reads the RPC envelope", () => {
   ).toEqual({
     enabled: true,
     bottomPlacement: "follow",
-    followOnSend: true,
+    streamPlacement: "follow",
     restoreOnReopen: true,
     persistAcrossReload: true,
     pruneRetention: "1y",
@@ -104,18 +120,19 @@ test("reads the RPC envelope", () => {
   })
 })
 
-test("migrates the old setting from an RPC envelope", () => {
-  expect(
-    settingsFromEnvelope({
-      settings: {
-        enabled: true,
-        preserveOnNewOutput: false,
-        followOnSend: false,
-        restoreOnReopen: true,
-        persistAcrossReload: true,
-        pruneRetention: "30d",
-        debug: false,
-      },
-    }).bottomPlacement,
-  ).toBe("follow")
+test("migrates the old settings from an RPC envelope", () => {
+  const settings = settingsFromEnvelope({
+    settings: {
+      enabled: true,
+      preserveOnNewOutput: false,
+      followOnSend: true,
+      restoreOnReopen: true,
+      persistAcrossReload: true,
+      pruneRetention: "30d",
+      debug: false,
+    },
+  })
+
+  expect(settings.bottomPlacement).toBe("follow")
+  expect(settings.streamPlacement).toBe("follow")
 })

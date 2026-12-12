@@ -55,7 +55,7 @@ export default Plugin.define({
       enabled: () => settings().enabled,
       debug: () => settings().debug,
       bottomPlacement: () => settings().bottomPlacement,
-      followOnSend: () => settings().followOnSend,
+      streamPlacement: () => settings().streamPlacement,
       restoreOnReopen: () => settings().restoreOnReopen,
       persistAcrossReload: () => settings().persistAcrossReload,
       pruneRetention: () => settings().pruneRetention,
@@ -95,17 +95,25 @@ export default Plugin.define({
     // A prompt accepted by the active session's server is the one signal that covers Enter, the send
     // button, the touch bar and queued follow-ups without reading the composer's private DOM.
     createEffect(() => {
-      if (!settings().enabled || !settings().followOnSend) return
+      if (!settings().enabled || settings().streamPlacement === "keep") return
 
       const current = ctx.sessions.current()
       if (!current) return
 
       try {
-        const stop = current.server.data.on("session.inbox.enqueued", (event) => {
+        const stopEnqueued = current.server.data.on("session.inbox.enqueued", (event) => {
           if (event.data.sessionID !== current.id) return
-          keeper.promptSent(current.key)
+          if (event.data.item.type !== "user") return
+          keeper.promptSent(current.key, event.data.inboxID)
         })
-        onCleanup(stop)
+        const stopDelivered = current.server.data.on("session.inbox.delivered", (event) => {
+          if (event.data.sessionID !== current.id) return
+          keeper.promptDelivered(current.key)
+        })
+        onCleanup(() => {
+          stopEnqueued()
+          stopDelivered()
+        })
       } catch (cause) {
         debug.error("prompt subscription failed", cause)
       }

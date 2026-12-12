@@ -11,7 +11,14 @@ import {
 } from "./anchor"
 import { resolveOpenAction } from "./placement"
 import { startRevealWait, stepRevealWait, type RevealWait } from "./reveal"
-import { isLastTurnPlacement, retentionCutoff, type BottomPlacement, type Retention } from "./settings"
+import { holdOffset, resolveStreamAction } from "./stream"
+import {
+  isLastTurnPlacement,
+  retentionCutoff,
+  type BottomPlacement,
+  type Retention,
+  type StreamPlacement,
+} from "./settings"
 import type { DebugClient } from "./debug-client"
 
 const TICK_MS = 200
@@ -19,6 +26,12 @@ const RESTORE_DEADLINE_MS = 2_000
 const PLACEMENT_DEADLINE_MS = 4_000
 const SHORT_STABLE_FRAMES = 60
 const PERSIST_DEBOUNCE_MS = 500
+/** How long a hold trusts a prompt id from the inbox event before falling back to the session data. */
+const HOLD_TARGET_GRACE_MS = 1_000
+/** How long a hold waits for a just-sent prompt to start before treating the session as idle. */
+const HOLD_IDLE_GRACE_MS = 2_000
+/** Frames a hold walks the viewport looking for an unmounted prompt before it stops. */
+const HOLD_REVEAL_FRAMES = 120
 
 export type ScrollMemoryAdapter = {
   read: () => Record<string, Saved>
@@ -29,7 +42,7 @@ export type ScrollKeeperOptions = {
   readonly enabled: Accessor<boolean>
   readonly debug: Accessor<boolean>
   readonly bottomPlacement: Accessor<BottomPlacement>
-  readonly followOnSend: Accessor<boolean>
+  readonly streamPlacement: Accessor<StreamPlacement>
   readonly restoreOnReopen: Accessor<boolean>
   readonly persistAcrossReload: Accessor<boolean>
   readonly pruneRetention: Accessor<Retention>
@@ -47,8 +60,10 @@ export type ScrollKeeperOptions = {
 
 export type ScrollKeeper = {
   prune(): number
-  /** A prompt was accepted in the active session; follow the newest content when the setting allows. */
-  promptSent(key: string): void
+  /** A prompt was accepted in the active session; follow or hold the reply when the setting allows. */
+  promptSent(key: string, messageID?: string): void
+  /** A queued prompt was delivered; re-arm a hold that a brief idle gap may have released. */
+  promptDelivered(key: string): void
   /** Settings that change the opening action were loaded or edited. */
   reconsider(): void
   /** The routed session changed; re-evaluate without waiting for the poll. */
@@ -75,6 +90,47 @@ type Restore = {
   shortStable?: number
   /** The content height seen on the previous short-turn frame. */
   shortHeight?: number
+}
+
+/**
+ * A running turn whose start the keeper holds in view.
+ *
+ * The hold follows the end until the last turn can fill the viewport, then
+ * detaches the app's follow state and pins the turn's top. It lives until the
+ * session goes idle, the reader interacts, the session changes or the setting
+ * changes.
+ */
+type Hold = {
+  key: string
+  /** When the hold started, to bound the wait for a just-sent prompt to run. */
+  startedAt: number
+  /** The session was seen running; only then does idle end the hold. */
+  sawRunning: boolean
+  /** The last turn's user message. */
+  target?: string
+  /** When the target was set, so a mismatched id can fall back to the session data. */
+  targetAt?: number
+  /** The target came from a prompt event, so it mounts at the end rather than above the viewport. */
+  awaiting?: boolean
+  /** The hash route was already tried for this target. */
+  hashTried?: boolean
+  /** The wait for the app's own hash navigation. */
+  reveal?: RevealWait
+  /** The upward wheel that detached the app's follow state was sent. */
+  wheelSent?: boolean
+  /** Which way the fallback reveal walks when the target is not mounted. */
+  direction?: "up" | "down"
+  /** Frames spent walking the viewport for the target. */
+  revealTries?: number
+  /** The held position was saved as `atBottom: false` once. */
+  held?: boolean
+  /** The offset the hold last wrote, to tell a manual jump to the end from growth. */
+  offset?: number
+  /** The last large correction, so a fighting app does not flood the log. */
+  correctedAt?: number
+  /** The last action logged, so a steady hold does not flood the log. */
+  logged?: "follow" | "hold"
+  frame?: number
 }
 
 /**
@@ -203,6 +259,14 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
     ),
   )
 
+  createEffect(
+    on(
+      () => options.streamPlacement(),
+      () => running?.streamChanged(),
+      { defer: true },
+    ),
+  )
+
   onCleanup(() => {
     running?.stop()
     running = undefined
@@ -213,7 +277,8 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
 
   return {
     prune,
-    promptSent: (key) => running?.prompt(key),
+    promptSent: (key, messageID) => running?.prompt(key, messageID),
+    promptDelivered: (key) => running?.delivered(key),
     reconsider: () => running?.reconsider(),
     sessionChanged: () => running?.nudge(),
   }
@@ -229,10 +294,14 @@ function writeScrollTop(el: HTMLElement, top: number): void {
 type Started = {
   /** The opening setting changed; re-evaluate the active session. */
   readonly reconsider: () => void
+  /** The streaming setting changed; re-evaluate the active hold. */
+  readonly streamChanged: () => void
   /** The routed session changed; re-evaluate the active session. */
   readonly nudge: () => void
   /** A prompt was accepted in the active session. */
-  readonly prompt: (key: string) => void
+  readonly prompt: (key: string, messageID?: string) => void
+  /** A queued prompt was delivered to the active session. */
+  readonly delivered: (key: string) => void
   readonly stop: () => void
 }
 
@@ -328,6 +397,7 @@ function start(
   let activeKey: string | undefined
   let activeVisit: object | undefined
   let restore: Restore | undefined
+  let hold: Hold | undefined
   let tick: ReturnType<typeof setInterval> | undefined
   let lastSaveLog: { key: string; rowKey?: string; atBottom: boolean } | undefined
 
@@ -335,7 +405,7 @@ function start(
     options.logger.debug(options.debug(), event, data)
   }
 
-  const remember = (key: string, el: HTMLElement) => {
+  const remember = (key: string, el: HTMLElement, flags?: { readonly held?: boolean }) => {
     const max = el.scrollHeight - el.clientHeight
     if (max < 1) return
 
@@ -352,7 +422,7 @@ function start(
     const entry: Saved = {
       top,
       max,
-      atBottom: isAtBottom(top, max),
+      atBottom: flags?.held ? false : isAtBottom(top, max),
       rowKey: row?.dataset.timelineKey,
       delta: row ? row.getBoundingClientRect().top - box.top : undefined,
       lastRowKey: lastTimelineRowKey(el),
@@ -404,7 +474,7 @@ function start(
   }
 
   /** An upward wheel moves the app's follow state from `following` to `detached`. */
-  const detachFollow = (el: HTMLElement, current: Restore) => {
+  const detachFollow = (el: HTMLElement, current: Restore | Hold) => {
     if (current.wheelSent) return
     current.wheelSent = true
     el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true, cancelable: true }))
@@ -440,6 +510,13 @@ function start(
     const session = options.session()
     if (!session) return finishRestore("gone")
     if (!session.idle) {
+      if (options.streamPlacement() === "start") {
+        // The session started while the placement was pending: hold the start
+        // of the new turn instead of following it to the end.
+        finishRestore("stream hold")
+        startHold(current.key)
+        return
+      }
       const max = el.scrollHeight - el.clientHeight
       if (max >= 1) {
         el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))
@@ -682,17 +759,320 @@ function start(
     current.frame = requestAnimationFrame(runRestore)
   }
 
-  const scheduleRestore = (key: string) => {
+  const cancelHold = (reason: string) => {
+    const current = hold
+    if (!current) return
+    if (current.frame !== undefined) cancelAnimationFrame(current.frame)
+    hold = undefined
+    log("hold released", {
+      key: current.key,
+      reason,
+      top: viewport ? Math.round(viewport.scrollTop) : undefined,
+      max: viewport ? Math.round(viewport.scrollHeight - viewport.clientHeight) : undefined,
+    })
+  }
+
+  /** Keep the end visible. A downward wheel re-engages the app's follow after a reveal. */
+  const followEnd = (el: HTMLElement, current: Hold) => {
+    if (current.wheelSent) {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))
+      current.wheelSent = false
+    }
+    writeScrollTop(el, el.scrollHeight - el.clientHeight)
+  }
+
+  const setHoldTarget = (current: Hold, target: string, awaiting = false) => {
+    if (target === current.target) {
+      current.awaiting = awaiting
+      return
+    }
+    if (current.target !== undefined) {
+      log("hold target changed", { key: current.key, from: current.target, to: target })
+    }
+    current.target = target
+    current.targetAt = performance.now()
+    current.awaiting = awaiting
+    current.hashTried = false
+    current.reveal = undefined
+    current.direction = undefined
+    current.revealTries = 0
+    current.held = false
+    current.offset = undefined
+    current.logged = undefined
+  }
+
+  const runHold = (current: Hold) => {
+    if (hold !== current) return
+
+    if (!viewport || !viewport.isConnected) {
+      const next = visibleTimelineViewport()
+      if (next) setViewport(next)
+    }
+
+    const el = viewport
+    if (!el || activeKey !== current.key) return cancelHold("gone")
+    if (options.streamPlacement() !== "start") return cancelHold("setting changed")
+
+    const session = options.session()
+    if (!session || session.key !== current.key) return cancelHold("session changed")
+    if (!session.idle) current.sawRunning = true
+    // The inbox event can arrive before the server reports the session running,
+    // so an idle status only ends the hold once it has actually run.
+    const settled =
+      session.idle && (current.sawRunning || performance.now() - current.startedAt > HOLD_IDLE_GRACE_MS)
+
+    if (!el.isConnected || el.clientHeight === 0) {
+      current.frame = requestAnimationFrame(() => runHold(current))
+      return
+    }
+
+    const max = el.scrollHeight - el.clientHeight
+    if (max < 1) {
+      current.frame = requestAnimationFrame(() => runHold(current))
+      return
+    }
+
+    // The inbox event gives the prompt id before the session data catches up.
+    // Use the data only when the hold has no target, or as a late fallback.
+    if (!current.target) {
+      const fallback =
+        session.lastUserMessageID ?? (isAtBottom(el.scrollTop, max) ? lastMessageID(el) : undefined)
+      if (fallback) setHoldTarget(current, fallback)
+    } else if (
+      !current.awaiting &&
+      !messageElement(current.target) &&
+      performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS
+    ) {
+      const fallback = session.lastUserMessageID
+      if (fallback && fallback !== current.target) setHoldTarget(current, fallback)
+    }
+
+    const targetId = current.target
+    if (!targetId) {
+      // Nothing to anchor yet: keep the end visible until the prompt mounts.
+      followEnd(el, current)
+      if (current.logged !== "follow") {
+        current.logged = "follow"
+        log("hold follow", {
+          key: current.key,
+          reason: "no target",
+          top: Math.round(el.scrollTop),
+          max: Math.round(max),
+        })
+      }
+      if (settled) {
+        remember(current.key, el)
+        return cancelHold("idle")
+      }
+      current.frame = requestAnimationFrame(() => runHold(current))
+      return
+    }
+
+    const target = messageElement(targetId)
+    if (!target || !el.contains(target)) {
+      if (settled) {
+        followEnd(el, current)
+        remember(current.key, el)
+        return cancelHold("idle")
+      }
+
+      if (current.awaiting) {
+        // The target belongs to the newest turn and mounts at the end. Do not
+        // walk the viewport up to look for it while the app is still placing it.
+        followEnd(el, current)
+        if (current.logged !== "follow") {
+          current.logged = "follow"
+          log("hold follow", { key: current.key, target: targetId, reason: "awaiting target" })
+        }
+        if (performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS) {
+          current.awaiting = false
+        }
+        current.frame = requestAnimationFrame(() => runHold(current))
+        return
+      }
+
+      if (!current.hashTried) {
+        current.hashTried = true
+        detachFollow(el, current)
+        current.reveal = startRevealWait(el.scrollTop, performance.now())
+        log("hold reveal", { key: current.key, target: targetId, method: "hash" })
+        revealByHash(targetId)
+        current.frame = requestAnimationFrame(() => runHold(current))
+        return
+      }
+
+      if (current.reveal) {
+        const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
+        current.reveal = step.action === "wait" ? step.wait : undefined
+        if (step.action === "wait") {
+          current.frame = requestAnimationFrame(() => runHold(current))
+          return
+        }
+        log("hold wait over", { key: current.key, reason: step.reason })
+      }
+
+      current.revealTries = (current.revealTries ?? 0) + 1
+      if (current.revealTries > HOLD_REVEAL_FRAMES) {
+        // The target never mounts. Stop walking and keep the end visible until
+        // it appears; a permanent walk would fight the stream.
+        followEnd(el, current)
+        if (current.logged !== "follow") {
+          current.logged = "follow"
+          log("hold reveal gave up", {
+            key: current.key,
+            target: targetId,
+            tries: current.revealTries,
+          })
+        }
+        current.frame = requestAnimationFrame(() => runHold(current))
+        return
+      }
+
+      detachFollow(el, current)
+      current.direction ??= el.scrollTop <= 1 ? "down" : "up"
+      const before = el.scrollTop
+      writeScrollTop(
+        el,
+        current.direction === "down"
+          ? Math.min(max, before + el.clientHeight)
+          : Math.max(0, before - el.clientHeight),
+      )
+      if (Math.abs(el.scrollTop - before) < 1) {
+        current.direction = current.direction === "down" ? "up" : "down"
+      }
+
+      if (current.logged !== "follow") {
+        current.logged = "follow"
+        log("hold follow", { key: current.key, target: targetId, reason: "target not mounted" })
+      }
+      current.frame = requestAnimationFrame(() => runHold(current))
+      return
+    }
+
+    current.awaiting = false
+
+    const inset = stickyInset(el)
+    const box = el.getBoundingClientRect()
+    const targetTop = Math.max(0, target.getBoundingClientRect().top - box.top + el.scrollTop - inset)
+    const action = resolveStreamAction({ placement: options.streamPlacement(), targetTop, max })
+
+    if (action === "follow") {
+      current.held = false
+      current.offset = undefined
+      followEnd(el, current)
+      if (current.logged !== "follow") {
+        current.logged = "follow"
+        log("hold follow", {
+          key: current.key,
+          target: current.target,
+          targetTop: Math.round(targetTop),
+          top: Math.round(el.scrollTop),
+          max: Math.round(max),
+        })
+      }
+      if (settled) {
+        remember(current.key, el)
+        return cancelHold("idle")
+      }
+      current.frame = requestAnimationFrame(() => runHold(current))
+      return
+    }
+
+    detachFollow(el, current)
+    const offset = holdOffset(targetTop, max)
+    const drift = el.scrollTop - offset
+    writeScrollTop(el, offset)
+    current.offset = offset
+
+    if (
+      Math.abs(drift) > el.clientHeight / 2 &&
+      (current.correctedAt === undefined || performance.now() - current.correctedAt > 1_000)
+    ) {
+      current.correctedAt = performance.now()
+      log("hold correction", {
+        key: current.key,
+        drift: Math.round(drift),
+        top: Math.round(el.scrollTop),
+        offset: Math.round(offset),
+        max: Math.round(max),
+      })
+    }
+
+    if (!current.held) {
+      current.held = true
+      remember(current.key, el, { held: true })
+    }
+
+    if (current.logged !== "hold") {
+      current.logged = "hold"
+      log("hold active", {
+        key: current.key,
+        target: current.target,
+        offset: Math.round(offset),
+        targetTop: Math.round(targetTop),
+        top: Math.round(el.scrollTop),
+        max: Math.round(max),
+      })
+    }
+
+    if (settled) {
+      remember(current.key, el, { held: true })
+      return cancelHold("idle")
+    }
+
+    current.frame = requestAnimationFrame(() => runHold(current))
+  }
+
+  const startHold = (key: string, target?: string) => {
+    if (options.streamPlacement() !== "start") return
+
+    const active = hold?.key === key ? hold : undefined
+    if (active) {
+      if (target) setHoldTarget(active, target, true)
+      // A new prompt starts a new wait. The status can still say idle for a
+      // moment after enqueue or delivery, so do not end the hold on it.
+      active.startedAt = performance.now()
+      active.sawRunning = false
+      return
+    }
+
+    cancelHold("restart")
+    const current: Hold = {
+      key,
+      startedAt: performance.now(),
+      sawRunning: !(options.session()?.idle ?? true),
+    }
+    hold = current
+    if (target) setHoldTarget(current, target, true)
+    log("hold started", { key, target })
+    current.frame = requestAnimationFrame(() => runHold(current))
+  }
+
+  const scheduleRestore = (key: string, allowHold = true) => {
+    if (hold?.key === key && options.streamPlacement() === "start") return
+
     cancelRestore("reschedule")
 
     const entry = saved.get(key)
     const idle = options.session()?.idle ?? true
     const placement = options.bottomPlacement()
+    const stream = options.streamPlacement()
+
+    // A running session the reader was following holds the start of the new
+    // turn. A saved mid-reply position still wins and is restored exactly.
+    if (allowHold && !idle && stream === "start" && (!entry || entry.atBottom)) {
+      cancelHold("open hold")
+      log("open action", { key, placement, stream, idle, action: "stream-hold", atBottom: entry?.atBottom })
+      startHold(key)
+      return
+    }
+
     const action = resolveOpenAction({ placement, saved: entry, idle })
 
     log("open action", {
       key,
       placement,
+      stream,
       idle,
       action,
       atBottom: entry?.atBottom,
@@ -736,6 +1116,26 @@ function start(
   const onScroll = () => {
     if (restore) return
     if (!activeKey || !viewport) return
+    // The app can mount the next session before the sync tick names it.
+    if (options.session()?.key !== activeKey) return
+
+    if (hold?.key === activeKey && hold.held) {
+      const max = viewport.scrollHeight - viewport.clientHeight
+      // A jump to the end far below the held start is the app's Jump to latest,
+      // even when its pointer or key intent did not reach the viewport.
+      if (
+        hold.offset !== undefined &&
+        isAtBottom(viewport.scrollTop, max) &&
+        viewport.scrollTop > hold.offset + viewport.clientHeight / 2
+      ) {
+        cancelHold("end")
+        remember(activeKey, viewport)
+        return
+      }
+      remember(activeKey, viewport, { held: true })
+      return
+    }
+
     remember(activeKey, viewport)
   }
 
@@ -743,6 +1143,7 @@ function start(
     // The plugin's own synthetic wheel has isTrusted === false.
     if (!event.isTrusted) return
     cancelRestore("user")
+    cancelHold("user")
   }
 
   const detachViewport = (target: HTMLElement | undefined) => {
@@ -782,6 +1183,7 @@ function start(
 
     const previousKey = activeKey
     const directSwitch = previousKey !== undefined && key !== undefined && key !== previousKey
+    if (hold && hold.key !== key) cancelHold("session")
     activeKey = key
     activeVisit = visit
     log("session", { from: previousKey, to: key, visit: visit ? "new" : undefined })
@@ -807,11 +1209,40 @@ function start(
   return {
     reconsider: () => {
       if (!activeKey) return
-      scheduleRestore(activeKey)
+      // A setting change re-evaluates the opening action; it does not start a
+      // hold in a session the reader is already watching.
+      scheduleRestore(activeKey, false)
+    },
+    streamChanged: () => {
+      const placement = options.streamPlacement()
+      if (placement !== "start") {
+        cancelHold("setting changed")
+        return
+      }
+
+      if (!activeKey) return
+      const session = options.session()
+      const el = viewport
+      if (!session || session.idle || !el || !el.isConnected) return
+      const max = el.scrollHeight - el.clientHeight
+      if (max < 1 || !isAtBottom(el.scrollTop, max)) return
+
+      // The setting now asks for a hold and the reader is following: start
+      // here, without moving a reader who is mid-reply.
+      cancelRestore("stream setting")
+      startHold(activeKey)
     },
     nudge: () => sync(),
-    prompt: (key) => {
-      if (!options.followOnSend()) return
+    delivered: (key) => {
+      if (options.streamPlacement() !== "start") return
+      sync()
+      if (key !== activeKey) return
+      cancelRestore("prompt delivered")
+      startHold(key)
+    },
+    prompt: (key, messageID) => {
+      const stream = options.streamPlacement()
+      if (stream === "keep") return
 
       // Adopt a route change the sync tick has not seen yet, so the prompt's session is the
       // one being scrolled and a restore scheduled by sync is cancelled below.
@@ -821,6 +1252,7 @@ function start(
       if (!el || !el.isConnected || el.clientHeight === 0) return
 
       cancelRestore("prompt sent")
+      if (stream === "start") startHold(key, messageID)
 
       // A downward wheel releases an anchored reveal; on detached and following it changes nothing.
       el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))
@@ -831,11 +1263,12 @@ function start(
 
       // Save the end now, so a switch before the scroll event cannot restore the old position.
       remember(key, el)
-      log("follow on send", { key, top: Math.round(max) })
+      log("follow on send", { key, top: Math.round(max), stream })
     },
     stop: () => {
       if (tick !== undefined) clearInterval(tick)
       tick = undefined
+      cancelHold("stop")
       cancelRestore("stop")
       detachViewport(viewport)
       viewport = undefined
