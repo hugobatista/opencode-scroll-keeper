@@ -223,12 +223,15 @@ With `bottomPlacement: "last-turn"`, the keeper reads the newest prompt from the
 session data, falling back to the last mounted row's `data-message-id` only when
 the viewport is already at the end, and opens there when the session is idle and
 that turn is taller than the viewport. With `"last-turn-on-new-output"`, it first
-checks whether the session gained output while you were away; with no new
-output, it stays at the end. Both modes use the app's `#message-<id>` permalink
-to reveal the prompt when the row is not mounted, then align it below the sticky
-header. If the prompt cannot reach the top, the turn is shorter than the viewport
-and the keeper leaves the timeline at the end. Mid-reply positions are never
-replaced by this placement.
+checks whether the session gained output while you were away; the grown scroll
+range is enough, so it does not jump to the end to read the last row. With no new
+output, it stays at the end. Both modes use the app's `#message-<id>` permalink to
+reveal the prompt when the row is not mounted. The keeper waits for the app's own
+hash navigation before falling back to an incremental reveal, so the two do not
+scroll against each other. It then aligns the prompt below the sticky header. If
+the prompt cannot reach the top, the turn is shorter than the viewport and the
+keeper leaves the timeline at the end. Mid-reply positions are never replaced by
+this placement.
 
 With `followOnSend` on, the keeper listens for the active session's
 `session.inbox.enqueued` event. When a prompt arrives, it cancels a restore in

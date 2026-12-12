@@ -51,6 +51,13 @@ test("detects new output from a new last row or grown content", () => {
   expect(hasNewOutput(saved(100, 200), undefined, 250)).toBe(true)
 })
 
+test("an unknown last row is not treated as new output", () => {
+  const base = saved(100, 200, false, { lastRowKey: "row-a" })
+
+  expect(hasNewOutput(base, undefined, 200)).toBe(false)
+  expect(hasNewOutput(base, undefined, 202)).toBe(true)
+})
+
 test("prunes entries before the cutoff", () => {
   const map = new Map<string, Saved>([
     ["old", saved(10, 10, false, { savedAt: 100 })],

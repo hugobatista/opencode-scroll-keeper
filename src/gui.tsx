@@ -1,5 +1,5 @@
 import { Command, Plugin, SettingsPage, Store, Style } from "@opencode/plugin/gui"
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { createScrollKeeper } from "./keeper"
 import { ScrollMemorySchema } from "./memory"
 import { createSettingsSync } from "./settings-client"
@@ -80,6 +80,17 @@ export default Plugin.define({
       },
       logger: debug,
     })
+
+    // The polling tick keeps the keeper self-contained, but the routed session
+    // is known here first. Re-evaluate before the next paint so the app's own
+    // end position is not visible for a whole tick.
+    createEffect(
+      on(
+        () => ctx.sessions.current()?.visit,
+        () => keeper.sessionChanged(),
+        { defer: true },
+      ),
+    )
 
     // A prompt accepted by the active session's server is the one signal that covers Enter, the send
     // button, the touch bar and queued follow-ups without reading the composer's private DOM.

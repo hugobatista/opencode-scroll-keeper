@@ -10,6 +10,7 @@ import {
   type Saved,
 } from "./anchor"
 import { resolveOpenAction } from "./placement"
+import { startRevealWait, stepRevealWait, type RevealWait } from "./reveal"
 import { isLastTurnPlacement, retentionCutoff, type BottomPlacement, type Retention } from "./settings"
 import type { DebugClient } from "./debug-client"
 
@@ -50,6 +51,8 @@ export type ScrollKeeper = {
   promptSent(key: string): void
   /** Settings that change the opening action were loaded or edited. */
   reconsider(): void
+  /** The routed session changed; re-evaluate without waiting for the poll. */
+  sessionChanged(): void
 }
 
 type Restore = {
@@ -62,6 +65,8 @@ type Restore = {
   target?: string
   /** The hash route was already tried for this placement. */
   hashTried?: boolean
+  /** The wait for the app's own hash navigation. */
+  reveal?: RevealWait
   /** The upward wheel that detaches the app's follow state was already sent. */
   wheelSent?: boolean
   /** Which way the fallback reveal walks when the target is not mounted. */
@@ -210,6 +215,7 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
     prune,
     promptSent: (key) => running?.prompt(key),
     reconsider: () => running?.reconsider(),
+    sessionChanged: () => running?.nudge(),
   }
 }
 
@@ -223,6 +229,8 @@ function writeScrollTop(el: HTMLElement, top: number): void {
 type Started = {
   /** The opening setting changed; re-evaluate the active session. */
   readonly reconsider: () => void
+  /** The routed session changed; re-evaluate the active session. */
+  readonly nudge: () => void
   /** A prompt was accepted in the active session. */
   readonly prompt: (key: string) => void
   readonly stop: () => void
@@ -244,6 +252,12 @@ function visibleTimelineViewport(): HTMLElement | undefined {
 function lastTimelineRowKey(el: HTMLElement): string | undefined {
   const rows = el.querySelectorAll<HTMLElement>("[data-timeline-key]")
   return rows.length > 0 ? rows[rows.length - 1]?.dataset.timelineKey : undefined
+}
+
+/** The app hides the virtual content while a cold, pinned mount measures its rows. */
+function timelineContentHidden(el: HTMLElement): boolean {
+  const content = el.querySelector<HTMLElement>("[data-timeline-virtual-content]")
+  return content?.style.visibility === "hidden"
 }
 
 /** The last turn's user message, shared by every row in that turn. */
@@ -389,6 +403,13 @@ function start(
     finishRestore(reason)
   }
 
+  /** An upward wheel moves the app's follow state from `following` to `detached`. */
+  const detachFollow = (el: HTMLElement, current: Restore) => {
+    if (current.wheelSent) return
+    current.wheelSent = true
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true, cancelable: true }))
+  }
+
   const runPlacement = (current: Restore) => {
     if (restore !== current) return
 
@@ -429,24 +450,37 @@ function start(
     }
 
     const entry = saved.get(current.key)
-    if (placement === "last-turn-on-new-output" && entry?.atBottom) {
+    if (placement === "last-turn-on-new-output" && entry) {
+      // A cold mount hides the rows until they are measured. Deciding new
+      // output from estimated sizes can invent a turn that does not exist.
+      if (timelineContentHidden(el)) {
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+
       const max = el.scrollHeight - el.clientHeight
-      if (!isAtBottom(el.scrollTop, max)) {
-        // Only the real end mounts the session's last row. Anywhere else the
-        // row comparison below would see a different last key as new output.
-        el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))
-        writeScrollTop(el, max)
+      // A saved overflowing session with no range yet is still loading. A
+      // taller viewport can legitimately make the new range smaller.
+      if (max < 1 && entry.max >= 1) {
         current.frame = requestAnimationFrame(() => runPlacement(current))
         return
       }
 
-      if (!reachable(entry, max)) {
-        current.frame = requestAnimationFrame(() => runPlacement(current))
-        return
-      }
-
-      const currentLast = lastTimelineRowKey(el)
+      // New rows grow the scroll range as soon as they exist, so the decision
+      // does not need the viewport at the end. The last mounted row is a second
+      // signal only when the view is already there.
+      const atEnd = isAtBottom(el.scrollTop, max)
+      const currentLast = atEnd ? lastTimelineRowKey(el) : undefined
       const newOutput = hasNewOutput(entry, currentLast, max)
+      log("placement check", {
+        key: current.key,
+        atEnd,
+        max: Math.round(max),
+        savedMax: Math.round(entry.max),
+        currentLast,
+        savedLast: entry.lastRowKey,
+        newOutput,
+      })
       const action = resolveOpenAction({
         placement,
         saved: entry,
@@ -454,12 +488,15 @@ function start(
         hasNewOutput: newOutput,
       })
       if (action !== "place-last-turn") {
-        remember(current.key, el)
+        // Save the settled end. Mid-scroll work belongs to the scroll listener
+        // once the placement finishes.
+        if (atEnd) remember(current.key, el)
         log("placement skipped", {
           key: current.key,
           reason: "no new output",
           top: Math.round(el.scrollTop),
           max: Math.round(max),
+          atEnd,
           savedMax: Math.round(entry.max),
           savedLast: entry.lastRowKey,
           currentLast,
@@ -490,21 +527,53 @@ function start(
     if (!target || !el.contains(target)) {
       if (!current.hashTried) {
         current.hashTried = true
-        log("placement reveal", { key: current.key, target: current.target, method: "hash" })
+        // Move the app's follow state before the hash seek so it cannot pull
+        // the viewport back to the end while the app reveals the target.
+        detachFollow(el, current)
+        current.reveal = startRevealWait(el.scrollTop, performance.now())
+        log("placement reveal", {
+          key: current.key,
+          target: current.target,
+          method: "hash",
+          top: Math.round(el.scrollTop),
+          max: Math.round(el.scrollHeight - el.clientHeight),
+        })
         revealByHash(current.target)
-      } else {
-        const max = el.scrollHeight - el.clientHeight
-        current.direction ??= el.scrollTop <= 1 ? "down" : "up"
-        const before = el.scrollTop
-        writeScrollTop(
-          el,
-          current.direction === "down"
-            ? Math.min(max, before + el.clientHeight)
-            : Math.max(0, before - el.clientHeight),
-        )
-        if (Math.abs(el.scrollTop - before) < 1) {
-          current.direction = current.direction === "down" ? "up" : "down"
+      } else if (current.reveal) {
+        const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
+        current.reveal = step.action === "wait" ? step.wait : undefined
+        if (step.action === "wait") {
+          current.frame = requestAnimationFrame(() => runPlacement(current))
+          return
         }
+        log("placement wait over", {
+          key: current.key,
+          reason: step.reason,
+          frames: step.wait.frames,
+          moved: step.wait.moved,
+          top: Math.round(el.scrollTop),
+        })
+      }
+
+      if (current.reveal) {
+        // The app is still handling the hash route; let it move the view.
+        current.stable = 0
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+
+      detachFollow(el, current)
+      const max = el.scrollHeight - el.clientHeight
+      current.direction ??= el.scrollTop <= 1 ? "down" : "up"
+      const before = el.scrollTop
+      writeScrollTop(
+        el,
+        current.direction === "down"
+          ? Math.min(max, before + el.clientHeight)
+          : Math.max(0, before - el.clientHeight),
+      )
+      if (Math.abs(el.scrollTop - before) < 1) {
+        current.direction = current.direction === "down" ? "up" : "down"
       }
       current.stable = 0
       current.frame = requestAnimationFrame(() => runPlacement(current))
@@ -537,10 +606,7 @@ function start(
       return
     }
 
-    if (!current.wheelSent) {
-      current.wheelSent = true
-      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true, cancelable: true }))
-    }
+    detachFollow(el, current)
 
     writeScrollTop(el, targetTop)
 
@@ -743,6 +809,7 @@ function start(
       if (!activeKey) return
       scheduleRestore(activeKey)
     },
+    nudge: () => sync(),
     prompt: (key) => {
       if (!options.followOnSend()) return
 
