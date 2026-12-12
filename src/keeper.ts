@@ -1025,6 +1025,9 @@ function start(
 
   const startHold = (key: string, target?: string) => {
     if (options.streamPlacement() !== "start") return
+    // A live hold wins over a pending restore; the two loops must never write
+    // the viewport at the same time.
+    cancelRestore("hold")
 
     const active = hold?.key === key ? hold : undefined
     if (active) {
@@ -1049,6 +1052,8 @@ function start(
   }
 
   const scheduleRestore = (key: string, allowHold = true) => {
+    // An opening action and a live stream hold must not write the viewport together.
+    if (options.streamPlacement() !== "start") cancelHold("placement")
     if (hold?.key === key && options.streamPlacement() === "start") return
 
     cancelRestore("reschedule")
@@ -1116,8 +1121,10 @@ function start(
   const onScroll = () => {
     if (restore) return
     if (!activeKey || !viewport) return
-    // The app can mount the next session before the sync tick names it.
-    if (options.session()?.key !== activeKey) return
+    // The app can mount a new visit of the same session before the sync tick
+    // adopts it; saving then would overwrite the held position with the new one.
+    const current = options.session()
+    if (!current || current.key !== activeKey || current.visit !== activeVisit) return
 
     if (hold?.key === activeKey && hold.held) {
       const max = viewport.scrollHeight - viewport.clientHeight
@@ -1160,6 +1167,16 @@ function start(
     detachViewport(viewport)
     viewport = next
     if (!viewport) return
+
+    // A new timeline element starts with the app's follow state fresh. The
+    // hold must detach and reveal again on it.
+    if (hold) {
+      hold.wheelSent = false
+      hold.hashTried = false
+      hold.reveal = undefined
+      hold.revealTries = 0
+    }
+
     viewport.addEventListener("scroll", onScroll, { passive: true })
     viewport.addEventListener("wheel", onUserIntent, { passive: true })
     viewport.addEventListener("pointerdown", onUserIntent, { passive: true })
@@ -1182,8 +1199,9 @@ function start(
     if (key === activeKey && visit === activeVisit) return
 
     const previousKey = activeKey
+    const previousVisit = activeVisit
     const directSwitch = previousKey !== undefined && key !== undefined && key !== previousKey
-    if (hold && hold.key !== key) cancelHold("session")
+    if (hold && (hold.key !== key || visit !== previousVisit)) cancelHold("session")
     activeKey = key
     activeVisit = visit
     log("session", { from: previousKey, to: key, visit: visit ? "new" : undefined })

@@ -106,13 +106,16 @@ export default Plugin.define({
           if (event.data.item.type !== "user") return
           keeper.promptSent(current.key, event.data.inboxID)
         })
-        const stopDelivered = current.server.data.on("session.inbox.delivered", (event) => {
-          if (event.data.sessionID !== current.id) return
-          keeper.promptDelivered(current.key)
-        })
+        const stopDelivered =
+          settings().streamPlacement === "start"
+            ? current.server.data.on("session.inbox.delivered", (event) => {
+                if (event.data.sessionID !== current.id) return
+                keeper.promptDelivered(current.key)
+              })
+            : undefined
         onCleanup(() => {
           stopEnqueued()
-          stopDelivered()
+          stopDelivered?.()
         })
       } catch (cause) {
         debug.error("prompt subscription failed", cause)
