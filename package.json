@@ -1,6 +1,6 @@
 {
   "name": "opencode-scroll-keeper",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "OpenCode Desktop plugin with persistent, configurable timeline memory.",
   "type": "module",
   "license": "MIT",
