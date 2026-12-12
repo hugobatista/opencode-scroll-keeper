@@ -177,7 +177,7 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
           <ui.SettingsRow
             id="scroll-keeper-restore-on-reopen"
             title="Apply on reopen"
-            description="Also apply the position on Home → Back, reload and a fresh open. Off applies only when switching directly between sessions."
+            description="Also apply the position on Home → Back, reload and a fresh open, including the stream hold. Off applies only when switching directly between sessions."
           >
             <ui.Switch
               label="Apply on reopen"

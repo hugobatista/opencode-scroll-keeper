@@ -7,15 +7,17 @@
 
 Persistent, configurable timeline memory for OpenCode Desktop.
 
-Remember where you were reading, restore it when you return, and choose where a
-session opens when it is at the end. Positions survive reloads and are shared by
-every Desktop window.
+Remember where you were reading, restore it when you return, choose where a
+session opens when it is at the end, and choose whether a streaming reply follows
+the newest content or keeps its start in view. Positions survive reloads and are
+shared by every Desktop window.
 
 > **A compatibility layer with its own value.** The Desktop timeline still has
 > gaps that this plugin fills today. It also adds capabilities the app does not
 > expose today: positions that survive reloads and are shared by every Desktop
-> window, a placement policy for the end of a session, retention pruning, and a
-> debug log. Disable it when the app's own behavior is enough.
+> window, a placement policy for the end of a session and for streaming replies,
+> retention pruning, and a debug log. Disable it when the app's own behavior is
+> enough.
 
 ## Features
 
@@ -40,7 +42,8 @@ every Desktop window.
   top so the reply grows below it. The app's **Jump to latest** button resumes
   following.
 - **Reopens:** choose whether Home → Back, a reload and a fresh open restore the
-  saved position, or only a direct switch between sessions does.
+  saved position and start the stream hold, or only a direct switch between
+  sessions does.
 - **Persistence:** saved positions survive a reload in the app's durable store.
   All Desktop windows share them.
 - **Prune:** choose how old a saved position may be before the Prune button
@@ -144,7 +147,9 @@ reload and a fresh open.
 
 `streamPlacement` decides what sending a prompt does while its reply streams. It
 applies on send and when a session opens while a reply is already running; a
-position in the middle of a reply is still restored exactly.
+position in the middle of a reply is still restored exactly. On Home → Back, a
+reload or a fresh open, **Apply on reopen** also gates the hold; a direct switch
+between sessions always applies it.
 
 | Value | On send | While the reply streams |
 |---|---|---|
@@ -283,8 +288,9 @@ position to apply.
 - **Desktop only.** There is no TUI command; the TUI already keeps its own
   per-tab transcript position. This deliberately overrides the plugin skill's
   TUI + Desktop rule for this feature.
-- Built for OpenCode **2.4.4** and still relevant on **2.4.5**. The DOM selectors
-  are private; an OpenCode update can break the keeper.
+- Built against the OpenCode **2.4.4** SDK. The base keeper is reported working
+  on Desktop **2.5.1**; the DOM selectors are private, so an OpenCode update can
+  break the keeper.
 - The saved position must be inside the loaded history. A very old position in a
   paged session can fall back to the end.
 - **Start of the last turn** aligns the last prompt, not the first line of the
@@ -333,6 +339,7 @@ bun run typecheck
 bun test
 bun run build
 bun run check:package
+bun run check:tarball
 ```
 
 The build produces:
@@ -357,8 +364,8 @@ matching SDK for lint and tests.
 
 CI runs:
 
-- `lint.yml` — `bun run typecheck`;
-- `test.yml` — `bun test`;
+- `ci.yml` — `lint` (`bun run typecheck`) and `test` (build, tests and package
+  checks);
 - `create_draft_release.yml` — builds a draft release from `package.json`;
 - `npm.yml` — publishes with npm trusted publishing after the first manual
   publish.

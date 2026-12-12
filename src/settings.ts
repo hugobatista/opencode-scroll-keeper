@@ -40,7 +40,8 @@ export type PluginSettings = {
    * Where to land when a session opens at the end or has no saved position.
    * `last-turn` always starts at the newest prompt when the turn is taller than
    * the viewport; `last-turn-on-new-output` only does so after new output
-   * arrived while away. Mid-reply positions are always restored exactly.
+   * arrived while away. While a reply runs, `streamPlacement` decides.
+   * Mid-reply positions are always restored exactly.
    */
   readonly bottomPlacement: BottomPlacement
   /**
