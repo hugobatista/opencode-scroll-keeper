@@ -63,7 +63,7 @@ export type ScrollKeeper = {
   /** A prompt was accepted in the active session; follow or hold the reply when the setting allows. */
   promptSent(key: string, messageID?: string): void
   /** A queued prompt was delivered; re-arm a hold that a brief idle gap may have released. */
-  promptDelivered(key: string): void
+  promptDelivered(key: string, messageID?: string): void
   /** Settings that change the opening action were loaded or edited. */
   reconsider(): void
   /** The routed session changed; re-evaluate without waiting for the poll. */
@@ -108,6 +108,8 @@ type Hold = {
   sawRunning: boolean
   /** The last turn's user message. */
   target?: string
+  /** Where the target came from: the prompt event wins until it proves wrong. */
+  targetSource?: "event" | "data"
   /** When the target was set, so a mismatched id can fall back to the session data. */
   targetAt?: number
   /** The target came from a prompt event, so it mounts at the end rather than above the viewport. */
@@ -278,7 +280,7 @@ export function createScrollKeeper(options: ScrollKeeperOptions): ScrollKeeper {
   return {
     prune,
     promptSent: (key, messageID) => running?.prompt(key, messageID),
-    promptDelivered: (key) => running?.delivered(key),
+    promptDelivered: (key, messageID) => running?.delivered(key, messageID),
     reconsider: () => running?.reconsider(),
     sessionChanged: () => running?.nudge(),
   }
@@ -301,7 +303,7 @@ type Started = {
   /** A prompt was accepted in the active session. */
   readonly prompt: (key: string, messageID?: string) => void
   /** A queued prompt was delivered to the active session. */
-  readonly delivered: (key: string) => void
+  readonly delivered: (key: string, messageID?: string) => void
   readonly stop: () => void
 }
 
@@ -781,15 +783,22 @@ function start(
     writeScrollTop(el, el.scrollHeight - el.clientHeight)
   }
 
-  const setHoldTarget = (current: Hold, target: string, awaiting = false) => {
+  const setHoldTarget = (
+    current: Hold,
+    target: string,
+    awaiting = false,
+    source: "event" | "data" = "data",
+  ) => {
     if (target === current.target) {
       current.awaiting = awaiting
+      if (source === "event") current.targetSource = "event"
       return
     }
     if (current.target !== undefined) {
-      log("hold target changed", { key: current.key, from: current.target, to: target })
+      log("hold target changed", { key: current.key, from: current.target, to: target, source })
     }
     current.target = target
+    current.targetSource = source
     current.targetAt = performance.now()
     current.awaiting = awaiting
     current.hashTried = false
@@ -822,29 +831,37 @@ function start(
       session.idle && (current.sawRunning || performance.now() - current.startedAt > HOLD_IDLE_GRACE_MS)
 
     if (!el.isConnected || el.clientHeight === 0) {
+      if (settled) return cancelHold("idle")
       current.frame = requestAnimationFrame(() => runHold(current))
       return
     }
 
     const max = el.scrollHeight - el.clientHeight
     if (max < 1) {
+      if (settled) return cancelHold("idle")
       current.frame = requestAnimationFrame(() => runHold(current))
       return
     }
 
     // The inbox event gives the prompt id before the session data catches up.
     // Use the data only when the hold has no target, or as a late fallback.
+    // Do not guess from the DOM: at the end of the previous turn, the last
+    // message belongs to that turn, not to the one that just started.
     if (!current.target) {
-      const fallback =
-        session.lastUserMessageID ?? (isAtBottom(el.scrollTop, max) ? lastMessageID(el) : undefined)
+      const fallback = session.lastUserMessageID
       if (fallback) setHoldTarget(current, fallback)
+    } else if (current.targetSource === "data") {
+      // A data target changes only when a newer prompt is added: it belongs at
+      // the end, so follow it rather than walking the viewport to find it.
+      const newest = session.lastUserMessageID
+      if (newest && newest !== current.target) setHoldTarget(current, newest, true)
     } else if (
       !current.awaiting &&
       !messageElement(current.target) &&
       performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS
     ) {
       const fallback = session.lastUserMessageID
-      if (fallback && fallback !== current.target) setHoldTarget(current, fallback)
+      if (fallback && fallback !== current.target) setHoldTarget(current, fallback, true)
     }
 
     const targetId = current.target
@@ -1031,7 +1048,7 @@ function start(
 
     const active = hold?.key === key ? hold : undefined
     if (active) {
-      if (target) setHoldTarget(active, target, true)
+      if (target) setHoldTarget(active, target, true, "event")
       // A new prompt starts a new wait. The status can still say idle for a
       // moment after enqueue or delivery, so do not end the hold on it.
       active.startedAt = performance.now()
@@ -1046,7 +1063,7 @@ function start(
       sawRunning: !(options.session()?.idle ?? true),
     }
     hold = current
-    if (target) setHoldTarget(current, target, true)
+    if (target) setHoldTarget(current, target, true, "event")
     log("hold started", { key, target })
     current.frame = requestAnimationFrame(() => runHold(current))
   }
@@ -1175,6 +1192,7 @@ function start(
       hold.hashTried = false
       hold.reveal = undefined
       hold.revealTries = 0
+      hold.offset = undefined
     }
 
     viewport.addEventListener("scroll", onScroll, { passive: true })
@@ -1251,12 +1269,12 @@ function start(
       startHold(activeKey)
     },
     nudge: () => sync(),
-    delivered: (key) => {
+    delivered: (key, messageID) => {
       if (options.streamPlacement() !== "start") return
       sync()
       if (key !== activeKey) return
       cancelRestore("prompt delivered")
-      startHold(key)
+      startHold(key, messageID)
     },
     prompt: (key, messageID) => {
       const stream = options.streamPlacement()
