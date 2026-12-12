@@ -13,7 +13,7 @@ const saved = (atBottom: boolean): Saved => ({
   savedAt: 0,
 })
 
-const placements: readonly BottomPlacement[] = ["follow", "keep", "last-turn"]
+const placements: readonly BottomPlacement[] = ["follow", "keep", "last-turn", "last-turn-on-new-output"]
 
 test("restores a mid-reply position in every placement", () => {
   for (const placement of placements) {
@@ -34,10 +34,48 @@ test("keep preserves a saved bottom position", () => {
 })
 
 test("last-turn places only while idle", () => {
-  expect(resolveOpenAction({ placement: "last-turn", saved: saved(true), idle: true })).toBe("place-last-turn")
-  expect(resolveOpenAction({ placement: "last-turn", saved: undefined, idle: true })).toBe("place-last-turn")
-  expect(resolveOpenAction({ placement: "last-turn", saved: saved(true), idle: false })).toBe("end")
-  expect(resolveOpenAction({ placement: "last-turn", saved: undefined, idle: false })).toBe("end")
+  for (const placement of ["last-turn", "last-turn-on-new-output"] as const) {
+    expect(resolveOpenAction({ placement, saved: saved(true), idle: true, hasNewOutput: true })).toBe(
+      "place-last-turn",
+    )
+    expect(resolveOpenAction({ placement, saved: undefined, idle: true, hasNewOutput: false })).toBe(
+      "place-last-turn",
+    )
+    expect(resolveOpenAction({ placement, saved: saved(true), idle: false, hasNewOutput: true })).toBe("end")
+    expect(resolveOpenAction({ placement, saved: undefined, idle: false, hasNewOutput: false })).toBe("end")
+  }
+})
+
+test("last-turn always ignores new output", () => {
+  expect(resolveOpenAction({ placement: "last-turn", saved: saved(true), idle: true, hasNewOutput: false })).toBe(
+    "place-last-turn",
+  )
+})
+
+test("last-turn on new output stays at the end without new output", () => {
+  expect(
+    resolveOpenAction({
+      placement: "last-turn-on-new-output",
+      saved: saved(true),
+      idle: true,
+      hasNewOutput: false,
+    }),
+  ).toBe("end")
+  expect(
+    resolveOpenAction({
+      placement: "last-turn-on-new-output",
+      saved: saved(true),
+      idle: true,
+      hasNewOutput: true,
+    }),
+  ).toBe("place-last-turn")
+  expect(
+    resolveOpenAction({
+      placement: "last-turn-on-new-output",
+      saved: saved(true),
+      idle: true,
+    }),
+  ).toBe("place-last-turn")
 })
 
 test("a mid-reply position wins over last-turn", () => {

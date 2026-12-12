@@ -2,14 +2,15 @@ export const RETENTIONS = ["7d", "30d", "90d", "180d", "1y", "all", "never"] as 
 
 export type Retention = (typeof RETENTIONS)[number]
 
-export const BOTTOM_PLACEMENTS = ["follow", "keep", "last-turn"] as const
+export const BOTTOM_PLACEMENTS = ["follow", "keep", "last-turn", "last-turn-on-new-output"] as const
 
 export type BottomPlacement = (typeof BOTTOM_PLACEMENTS)[number]
 
 export const BOTTOM_PLACEMENT_OPTIONS: readonly { value: BottomPlacement; label: string }[] = [
   { value: "follow", label: "Follow newest" },
   { value: "keep", label: "Keep my position" },
-  { value: "last-turn", label: "Start of the last turn" },
+  { value: "last-turn", label: "Start of the last turn (always)" },
+  { value: "last-turn-on-new-output", label: "Start of the last turn (new output)" },
 ]
 
 export const RETENTION_OPTIONS: readonly { value: Retention; label: string }[] = [
@@ -27,7 +28,9 @@ export type PluginSettings = {
   readonly enabled: boolean
   /**
    * Where to land when a session opens at the end or has no saved position.
-   * Mid-reply positions are always restored exactly.
+   * `last-turn` always starts at the newest prompt when the turn is taller than
+   * the viewport; `last-turn-on-new-output` only does so after new output
+   * arrived while away. Mid-reply positions are always restored exactly.
    */
   readonly bottomPlacement: BottomPlacement
   /** When you send a prompt, jump to the newest content and follow the reply. */
@@ -68,6 +71,11 @@ export function isRetention(value: unknown): value is Retention {
 
 export function isBottomPlacement(value: unknown): value is BottomPlacement {
   return typeof value === "string" && (BOTTOM_PLACEMENTS as readonly string[]).includes(value)
+}
+
+/** Both last-turn placements target the last prompt; only one requires new output. */
+export function isLastTurnPlacement(value: BottomPlacement): boolean {
+  return value === "last-turn" || value === "last-turn-on-new-output"
 }
 
 /** The setting that replaced the old `preserveOnNewOutput` boolean. */

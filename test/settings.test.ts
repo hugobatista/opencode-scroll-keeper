@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import {
   BOTTOM_PLACEMENTS,
   DEFAULT_SETTINGS,
+  isLastTurnPlacement,
   sanitizeSettings,
   settingsFromEnvelope,
 } from "../src/settings"
@@ -45,6 +46,12 @@ test("accepts every bottom placement", () => {
   for (const placement of BOTTOM_PLACEMENTS) {
     expect(sanitizeSettings({ bottomPlacement: placement }).bottomPlacement).toBe(placement)
   }
+})
+
+test("recognizes both last-turn placements", () => {
+  expect(isLastTurnPlacement("last-turn")).toBe(true)
+  expect(isLastTurnPlacement("last-turn-on-new-output")).toBe(true)
+  expect(isLastTurnPlacement("keep")).toBe(false)
 })
 
 test("falls back for an unknown bottom placement", () => {

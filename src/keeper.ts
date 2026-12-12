@@ -10,7 +10,7 @@ import {
   type Saved,
 } from "./anchor"
 import { resolveOpenAction } from "./placement"
-import { retentionCutoff, type BottomPlacement, type Retention } from "./settings"
+import { isLastTurnPlacement, retentionCutoff, type BottomPlacement, type Retention } from "./settings"
 import type { DebugClient } from "./debug-client"
 
 const TICK_MS = 200
@@ -399,7 +399,8 @@ function start(
 
     const el = viewport
     if (!el || activeKey !== current.key) return finishRestore("gone")
-    if (options.bottomPlacement() !== "last-turn") return finishRestore("placement changed")
+    const placement = options.bottomPlacement()
+    if (!isLastTurnPlacement(placement)) return finishRestore("placement changed")
 
     if (performance.now() > current.deadline) {
       if (el.isConnected && el.clientHeight > 0) {
@@ -427,12 +428,62 @@ function start(
       return finishRestore("session running")
     }
 
+    const entry = saved.get(current.key)
+    if (placement === "last-turn-on-new-output" && entry?.atBottom) {
+      const max = el.scrollHeight - el.clientHeight
+      if (!isAtBottom(el.scrollTop, max)) {
+        // Only the real end mounts the session's last row. Anywhere else the
+        // row comparison below would see a different last key as new output.
+        el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))
+        writeScrollTop(el, max)
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+
+      if (!reachable(entry, max)) {
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+
+      const currentLast = lastTimelineRowKey(el)
+      const newOutput = hasNewOutput(entry, currentLast, max)
+      const action = resolveOpenAction({
+        placement,
+        saved: entry,
+        idle: session.idle,
+        hasNewOutput: newOutput,
+      })
+      if (action !== "place-last-turn") {
+        remember(current.key, el)
+        log("placement skipped", {
+          key: current.key,
+          reason: "no new output",
+          top: Math.round(el.scrollTop),
+          max: Math.round(max),
+          savedMax: Math.round(entry.max),
+          savedLast: entry.lastRowKey,
+          currentLast,
+          newOutput,
+        })
+        return finishRestore("no new output")
+      }
+    }
+
     if (!current.target) {
-      current.target = session.lastUserMessageID ?? lastMessageID(el)
+      const max = el.scrollHeight - el.clientHeight
+      const fromData = session.lastUserMessageID
+      current.target = fromData ?? (isAtBottom(el.scrollTop, max) ? lastMessageID(el) : undefined)
       if (!current.target) {
         current.frame = requestAnimationFrame(() => runPlacement(current))
         return
       }
+      log("placement target", {
+        key: current.key,
+        target: current.target,
+        source: fromData ? "data" : "dom",
+        top: Math.round(el.scrollTop),
+        max: Math.round(max),
+      })
     }
 
     const target = messageElement(current.target)

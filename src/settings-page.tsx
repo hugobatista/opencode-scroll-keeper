@@ -115,9 +115,15 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
                     open at the end.
                   </div>
                   <div>
-                    <strong>Start of the last turn</strong> — align the last prompt when the turn is taller than the
-                    window; shorter turns open at the end. While a reply is running, follow the newest content.
+                    <strong>Start of the last turn (always)</strong> — align the last prompt whenever the turn is taller
+                    than the window, even when nothing new arrived; shorter turns open at the end.
                   </div>
+                  <div>
+                    <strong>Start of the last turn (new output)</strong> — align the last prompt after new output
+                    arrived while you were away; with no new output, open at the end. A session with no saved position
+                    still opens at the last prompt when the turn is taller.
+                  </div>
+                  <div>While a reply is running, both last-turn placements follow the newest content.</div>
                 </div>
               </div>
             }

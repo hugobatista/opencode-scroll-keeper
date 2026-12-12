@@ -23,10 +23,13 @@ every Desktop window.
   restores the row and offset when you return. Leaving it at the bottom uses
   **When at the bottom** to decide between the newest content and your saved
   position.
-- **Start of the last turn:** an opt-in placement for long sessions. When a
-  session opens at the end, or has no saved position, it starts at the last
-  prompt when the last turn is taller than the window. Shorter turns stay at the
-  end. Mid-reply positions are always restored exactly.
+- **Start of the last turn:** an opt-in placement for long sessions. **Start of
+  the last turn (always)** starts at the last prompt when the session opens at
+  the end or has no saved position, and the last turn is taller than the window.
+  **Start of the last turn (new output)** does the same after new output arrived
+  while you were away, or when there is no saved position; with no new output it
+  stays at the end. Shorter turns stay at the end. Mid-reply positions are always
+  restored exactly.
 - **New output:** with **Keep my position**, you can keep the old position even
   when the session received output while you were away. The app's **Jump to
   latest** button takes you to the newest content when you are ready.
@@ -47,7 +50,7 @@ every Desktop window.
 - **Persistent memory.** Positions survive reloads and are shared by all Desktop
   windows.
 - **Placement policy.** Choose Follow newest, Keep my position, or Start of the
-  last turn.
+  last turn (always or after new output).
 - **Defined edge cases.** New output, sending, reopens, short turns and running
   sessions have explicit behavior.
 - **Maintenance.** Prune old positions by retention, and use the file-backed
@@ -101,7 +104,7 @@ its **About** section. When the plugin is disabled, only **General → Enabled**
 | Setting | Default | Description |
 |---|---|---|
 | `enabled` | `true` | Keep the Desktop timeline position when you switch sessions. Off stops all automatic placement and saving. |
-| `bottomPlacement` | `"keep"` | Where to land when a session opens at the end or has no saved position. `"follow"`: newest content. `"keep"`: your position when new output arrived; otherwise the end. `"last-turn"`: the last prompt when the turn is taller than the viewport; otherwise the end. Mid-reply positions are always restored exactly. |
+| `bottomPlacement` | `"keep"` | Where to land when a session opens at the end or has no saved position. `"follow"`: newest content. `"keep"`: your position when new output arrived; otherwise the end. `"last-turn"`: the last prompt when the turn is taller than the viewport; otherwise the end. `"last-turn-on-new-output"`: the last prompt after new output arrived while you were away; with no new output, the end. A session with no saved position still opens at the last prompt when the turn is taller. Mid-reply positions are always restored exactly. |
 | `followOnSend` | `false` | When you send a prompt while scrolled up, jump to the newest content and follow the reply. Takes precedence over `bottomPlacement` at send time. |
 | `restoreOnReopen` | `true` | Also apply the position on Home → Back, reload and a fresh open. Off applies only on a direct switch between sessions. |
 | `persistAcrossReload` | `true` | Save new positions in the app storage so they survive a reload. Shared by all Desktop windows. Off stops new saves; existing positions stay until pruned. |
@@ -116,18 +119,21 @@ its **About** section. When the plugin is disabled, only **General → Enabled**
 has no saved position. A position in the middle of a reply is always restored
 exactly.
 
-| You left... | `follow` | `keep` | `last-turn` |
-|---|---|---|---|
-| Mid-reply | exact position | exact position | exact position |
-| At the end, no new output | end | end | last prompt if the turn is taller than the viewport; otherwise end |
-| At the end, new output | newest content | saved position | last prompt if the turn is taller than the viewport; otherwise newest content |
-| No saved position | end | end | last prompt if the turn is taller than the viewport; otherwise end |
+| You left... | `follow` | `keep` | `last-turn` | `last-turn-on-new-output` |
+|---|---|---|---|---|
+| Mid-reply | exact position | exact position | exact position | exact position |
+| At the end, no new output | end | end | last prompt if the turn is taller than the viewport; otherwise end | end |
+| At the end, new output | newest content | saved position | last prompt if the turn is taller than the viewport; otherwise newest content | last prompt if the turn is taller than the viewport; otherwise newest content |
+| No saved position | end | end | last prompt if the turn is taller than the viewport; otherwise end | last prompt if the turn is taller than the viewport; otherwise end |
 
-A turn is one prompt and its reply. **Start of the last turn** aligns that
-prompt, not the first line of the assistant text. It applies only when the
+A turn is one prompt and its reply. Both **Start of the last turn** modes align
+that prompt, not the first line of the assistant text. They apply only when the
 session is idle; while a reply is running, the timeline follows the newest
-content. **Apply on reopen** gates all of the table on Home → Back, reload and a
-fresh open.
+content. **Start of the last turn (new output)** replaces the end only when the
+session gained output while you were away; with no new output it stays at the
+end. With no saved position, both last-turn modes open at the last prompt when
+the turn is taller. **Apply on reopen** gates all of the table on Home → Back,
+reload and a fresh open.
 
 The plugin does not add a message-navigation command. Manual navigation remains
 with the app.
@@ -176,7 +182,7 @@ when the app's own behavior is not enough.
 
 Upstream references:
 
-- [anomalyco/opencode#54572](https://github.com/anomalyco/opencode/issues/54572) — asks a session to open at the start of the last message instead of the bottom. This plugin offers the opt-in `bottomPlacement: "last-turn"` approximation.
+- [anomalyco/opencode#54572](https://github.com/anomalyco/opencode/issues/54572) — asks a session to open at the start of the last message instead of the bottom. This plugin offers the opt-in `bottomPlacement: "last-turn"` and `"last-turn-on-new-output"` approximations.
 - [anomalyco/opencode#55699](https://github.com/anomalyco/opencode/issues/55699) — the main open issue. Reproduces on the whole v2 line, including v2.4.5.
 - [anomalyco/opencode#64615](https://github.com/anomalyco/opencode/pull/64615) — open PR that restores the timeline scroll position after a tab switch.
 - [anomalyco/opencode#66158](https://github.com/anomalyco/opencode/pull/66158) — related PR for narrow-screen view switches; it deliberately leaves session switches out.
@@ -214,12 +220,15 @@ compares the last row and the scroll range with the saved values. With
 the app follow the newest content. If no new output arrived, it stays at the end.
 
 With `bottomPlacement: "last-turn"`, the keeper reads the newest prompt from the
-session data, falling back to the last mounted row's `data-message-id`, and opens
-there when the session is idle and that turn is taller than the viewport. It
-uses the app's `#message-<id>` permalink to reveal the prompt when the row is
-not mounted, then aligns it below the sticky header. If the prompt cannot reach
-the top, the turn is shorter than the viewport and the keeper leaves the timeline
-at the end. Mid-reply positions are never replaced by this placement.
+session data, falling back to the last mounted row's `data-message-id` only when
+the viewport is already at the end, and opens there when the session is idle and
+that turn is taller than the viewport. With `"last-turn-on-new-output"`, it first
+checks whether the session gained output while you were away; with no new
+output, it stays at the end. Both modes use the app's `#message-<id>` permalink
+to reveal the prompt when the row is not mounted, then align it below the sticky
+header. If the prompt cannot reach the top, the turn is shorter than the viewport
+and the keeper leaves the timeline at the end. Mid-reply positions are never
+replaced by this placement.
 
 With `followOnSend` on, the keeper listens for the active session's
 `session.inbox.enqueued` event. When a prompt arrives, it cancels a restore in
@@ -243,7 +252,9 @@ position to apply.
 - **Start of the last turn** aligns the last prompt, not the first line of the
   assistant text; the app has no separate anchor for the assistant text. It
   applies only when the session is idle. While a reply is running, the timeline
-  follows the newest content.
+  follows the newest content. **Start of the last turn (new output)** also
+  requires output to have arrived while you were away; otherwise it stays at the
+  end.
 - The plugin does not add a message-navigation command; manual navigation remains
   with the app.
 - `persistAcrossReload` controls new writes. Existing stored positions stay until

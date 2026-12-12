@@ -9,6 +9,8 @@ import type { BottomPlacement } from "./settings"
  * - `keep-saved`: the reader left at the bottom; keep the old position when new
  *   output arrived. The caller still checks whether output actually arrived.
  * - `place-last-turn`: open at the last prompt when the session is idle.
+ *   `last-turn` does it even without new output; `last-turn-on-new-output`
+ *   only when output arrived while away, or when there is no saved position.
  * - `end`: let the app keep following the newest content.
  */
 export type OpenAction = "restore-exact" | "keep-saved" | "place-last-turn" | "end"
@@ -18,10 +20,14 @@ export function resolveOpenAction(input: {
   readonly placement: BottomPlacement
   readonly saved: Saved | undefined
   readonly idle: boolean
+  /** New output arrived while away; undefined until the viewport can measure it. */
+  readonly hasNewOutput?: boolean
 }): OpenAction {
   if (input.saved && !input.saved.atBottom) return "restore-exact"
   if (input.placement === "follow") return "end"
   if (input.placement === "keep") return input.saved ? "keep-saved" : "end"
   if (!input.idle) return "end"
+  if (input.placement === "last-turn") return "place-last-turn"
+  if (input.saved && input.hasNewOutput === false) return "end"
   return "place-last-turn"
 }
