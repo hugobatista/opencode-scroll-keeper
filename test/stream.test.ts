@@ -71,7 +71,6 @@ test("an initial target comes from the session data and reveals", () => {
   expect(nextHoldTarget({ ...targetBase, current: undefined })).toEqual({
     id: "p1",
     awaiting: false,
-    source: "data",
   })
   expect(nextHoldTarget({ ...targetBase, current: undefined, newest: undefined })).toBeUndefined()
 })
@@ -80,7 +79,6 @@ test("a data target refreshes to a newer prompt at the end", () => {
   expect(nextHoldTarget({ ...targetBase, newest: "p2" })).toEqual({
     id: "p2",
     awaiting: true,
-    source: "data",
   })
   expect(nextHoldTarget(targetBase)).toBeUndefined()
   expect(nextHoldTarget({ ...targetBase, newest: undefined })).toBeUndefined()
@@ -95,7 +93,6 @@ test("an event target stays until it is missing past the grace", () => {
   expect(nextHoldTarget({ ...event, mounted: false, age: 1_500 })).toEqual({
     id: "p2",
     awaiting: true,
-    source: "data",
   })
   expect(nextHoldTarget({ ...event, mounted: false, age: 1_500, newest: "p1" })).toBeUndefined()
   expect(nextHoldTarget({ ...event, mounted: false, age: 1_500, newest: undefined })).toBeUndefined()

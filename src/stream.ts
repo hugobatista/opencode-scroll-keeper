@@ -52,11 +52,10 @@ export function holdOffset(targetTop: number, max: number): number {
   return clamp(Math.min(targetTop, max - HOLD_END_GUARD), 0, max)
 }
 
-/** The target a hold should switch to, with where it came from. */
+/** The target a hold should switch to. The resolver only finds data targets. */
 export type NextHoldTarget = {
   readonly id: string
   readonly awaiting: boolean
-  readonly source: "event" | "data"
 }
 
 /**
@@ -78,15 +77,15 @@ export function nextHoldTarget(input: {
   readonly newest: string | undefined
 }): NextHoldTarget | undefined {
   if (!input.current) {
-    return input.newest ? { id: input.newest, awaiting: false, source: "data" } : undefined
+    return input.newest ? { id: input.newest, awaiting: false } : undefined
   }
 
   if (input.source === "data") {
     if (!input.newest || input.newest === input.current) return undefined
-    return { id: input.newest, awaiting: true, source: "data" }
+    return { id: input.newest, awaiting: true }
   }
 
   if (input.awaiting || input.mounted || input.age <= input.grace) return undefined
   if (!input.newest || input.newest === input.current) return undefined
-  return { id: input.newest, awaiting: true, source: "data" }
+  return { id: input.newest, awaiting: true }
 }

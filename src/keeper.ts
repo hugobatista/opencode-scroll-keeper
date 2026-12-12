@@ -899,10 +899,7 @@ function start(
       newest: session.lastUserMessageID,
     })
     if (nextTarget) {
-      setHoldTarget(current, nextTarget.id, {
-        awaiting: nextTarget.awaiting,
-        source: nextTarget.source,
-      })
+      setHoldTarget(current, nextTarget.id, { awaiting: nextTarget.awaiting, source: "data" })
     }
 
     const targetId = current.target

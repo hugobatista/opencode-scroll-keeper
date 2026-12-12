@@ -166,8 +166,9 @@ with the app.
 
 ### Debug log
 
-**Debug logging** writes scroll events, storage failures and errors to a per-user
-file. It never includes prompt text, session content, tokens or credentials.
+**Debug logging** writes scroll events, hold transitions, storage failures and
+errors to a per-user file. It never includes prompt text, session content, tokens
+or credentials.
 
 - Linux: `$XDG_STATE_HOME/opencode/scroll-keeper/debug.log`, falling back to
   `~/.local/state/opencode/scroll-keeper/debug.log`.
@@ -295,6 +296,10 @@ position to apply.
 - The hold re-checks the viewport every frame while a reply streams. The cost is
   small next to the app's own token rendering, but it is continuous for the
   length of a turn.
+- The hold is released by wheel, pointer, touch and key events on the timeline.
+  A custom scrollbar that moves the viewport without those events is only
+  detected when it jumps more than a viewport to the end; otherwise the hold
+  keeps the start in place.
 - The plugin does not add a message-navigation command; manual navigation remains
   with the app.
 - `persistAcrossReload` controls new writes. Existing stored positions stay until
