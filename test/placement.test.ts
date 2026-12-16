@@ -81,3 +81,27 @@ test("last-turn on new output stays at the end without new output", () => {
 test("a mid-reply position wins over last-turn", () => {
   expect(resolveOpenAction({ placement: "last-turn", saved: saved(false), idle: true })).toBe("restore-exact")
 })
+
+test("a saved prompt position does not block a last-turn placement while idle", () => {
+  for (const rowKey of ["user-message:prompt-1", "turn-gap:prompt-1"]) {
+    const position: Saved = { ...saved(false), rowKey }
+
+    expect(resolveOpenAction({ placement: "last-turn", saved: position, idle: true })).toBe("place-last-turn")
+    expect(
+      resolveOpenAction({ placement: "last-turn-on-new-output", saved: position, idle: true, hasNewOutput: true }),
+    ).toBe("place-last-turn")
+    expect(
+      resolveOpenAction({ placement: "last-turn-on-new-output", saved: position, idle: true, hasNewOutput: false }),
+    ).toBe("end")
+    expect(resolveOpenAction({ placement: "last-turn", saved: position, idle: false })).toBe("restore-exact")
+  }
+})
+
+test("a saved assistant position still restores exactly", () => {
+  const position: Saved = {
+    ...saved(false),
+    rowKey: "assistant-part:part:part:msg-1:msg-1:text:0",
+  }
+
+  expect(resolveOpenAction({ placement: "last-turn", saved: position, idle: true })).toBe("restore-exact")
+})

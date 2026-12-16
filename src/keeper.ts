@@ -60,6 +60,8 @@ export type ScrollKeeperOptions = {
     readonly idle: boolean
     /** The newest prompt in the loaded transcript, when the session data has it. */
     readonly lastUserMessageID: string | undefined
+    /** The last turn has non-empty assistant text to align after its prompt. */
+    readonly hasReplyText: boolean
   } | undefined
   readonly memory: ScrollMemoryAdapter
   readonly logger: DebugClient
@@ -83,7 +85,7 @@ type Restore = {
   stable: number
   frame?: number
   mode: "saved" | "placement"
-  /** The last turn's user message for a placement. */
+  /** The last turn's user message, used to reveal the turn and find its reply text. */
   target?: string
   /** The hash route was already tried for this placement. */
   hashTried?: boolean
@@ -93,6 +95,12 @@ type Restore = {
   wheelSent?: boolean
   /** Which way the fallback reveal walks when the target is not mounted. */
   direction?: "up" | "down"
+  /** Searching down from the prompt for the first mounted assistant text row. */
+  replySearching?: boolean
+  /** The timeline row key of the first assistant text row once found. */
+  replyKey?: string
+  /** Frames waited at the end for a reply text row that never mounted. */
+  replyEndStable?: number
   /** Frames the content height stayed stable while the turn was too short to align. */
   shortStable?: number
   /** The content height seen on the previous short-turn frame. */
@@ -362,6 +370,59 @@ function messageElement(id: string): HTMLElement | undefined {
   return document.getElementById(`message-${id}`) ?? undefined
 }
 
+/** The part of the timeline not covered by the composer region. */
+function visibleTimelineHeight(el: HTMLElement): number {
+  const scroll = el.closest<HTMLElement>('[data-slot="session-timeline-scroll"]')
+  const visible = scroll?.parentElement?.querySelector<HTMLElement>('[data-slot="session-timeline-visible"]')
+  const height = visible?.clientHeight ?? 0
+  return height > 0 ? height : Math.max(1, Math.floor(el.clientHeight / 2))
+}
+
+function replyRowKey(frame: HTMLElement): string | undefined {
+  return frame.closest<HTMLElement>("[data-timeline-key]")?.dataset.timelineKey
+}
+
+/**
+ * The first mounted assistant text part of a turn. The app puts the prompt id
+ * on every row of its turn, and a standalone text part keeps `:text:` in its
+ * virtual row key. The first row by virtual index is the start of the answer.
+ */
+function replyTextElement(el: HTMLElement, promptID: string): HTMLElement | undefined {
+  let first: HTMLElement | undefined
+  let firstIndex = Number.POSITIVE_INFINITY
+  const box = el.getBoundingClientRect()
+  const margin = el.clientHeight
+  const frames = el.querySelectorAll<HTMLElement>(
+    `[data-message-id="${CSS.escape(promptID)}"][data-timeline-row="AssistantPart"]`,
+  )
+
+  for (const frame of frames) {
+    if (!replyRowKey(frame)?.includes(":text:")) continue
+    // The active turn's last row stays mounted even when it is several screens
+    // away. Ignore those extra rows until the search reaches them.
+    const rect = frame.getBoundingClientRect()
+    if (rect.bottom < box.top - margin || rect.top > box.bottom + margin) continue
+    const index = Number(frame.closest<HTMLElement>("[data-index]")?.dataset.index)
+    if (!first) {
+      first = frame
+      firstIndex = Number.isFinite(index) ? index : Number.POSITIVE_INFINITY
+      continue
+    }
+    if (index < firstIndex) {
+      first = frame
+      firstIndex = index
+    }
+  }
+
+  return first
+}
+
+/** The mounted assistant text frame for a virtual row already chosen. */
+function replyElementByKey(el: HTMLElement, key: string): HTMLElement | undefined {
+  const row = el.querySelector<HTMLElement>(`[data-timeline-key="${CSS.escape(key)}"]`)
+  return row?.querySelector<HTMLElement>('[data-message-id][data-timeline-row="AssistantPart"]') ?? undefined
+}
+
 /**
  * The app owns the `#message-<id>` permalink. Writing it and asking the router
  * to read the new location reveals an unmounted prompt through its virtualizer;
@@ -513,7 +574,9 @@ function start(
     if (performance.now() > current.deadline) {
       if (el.isConnected && el.clientHeight > 0) {
         const target = current.target ? messageElement(current.target) : undefined
-        if (!target) writeScrollTop(el, el.scrollHeight - el.clientHeight)
+        if (!current.replyKey && (current.replySearching || !target)) {
+          writeScrollTop(el, el.scrollHeight - el.clientHeight)
+        }
         remember(current.key, el)
       }
       return finishRestore("timeout")
@@ -617,65 +680,129 @@ function start(
       })
     }
 
-    const target = messageElement(current.target)
-    if (!target || !el.contains(target)) {
-      if (!current.hashTried) {
-        current.hashTried = true
-        // Move the app's follow state before the hash seek so it cannot pull
-        // the viewport back to the end while the app reveals the target.
-        detachFollow(el, current)
-        current.reveal = startRevealWait(el.scrollTop, performance.now())
-        log("placement reveal", {
-          key: current.key,
-          target: current.target,
-          method: "hash",
-          top: Math.round(el.scrollTop),
-          max: Math.round(el.scrollHeight - el.clientHeight),
-        })
-        revealByHash(current.target)
-      } else if (current.reveal) {
-        const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
-        current.reveal = step.action === "wait" ? step.wait : undefined
-        if (step.action === "wait") {
-          current.frame = requestAnimationFrame(() => runPlacement(current))
-          return
-        }
-        log("placement wait over", {
-          key: current.key,
-          reason: step.reason,
-          frames: step.wait.frames,
-          moved: step.wait.moved,
-          top: Math.round(el.scrollTop),
-        })
-      }
-
-      if (current.reveal) {
-        // The app is still handling the hash route; let it move the view.
-        current.stable = 0
-        current.frame = requestAnimationFrame(() => runPlacement(current))
-        return
-      }
-
-      detachFollow(el, current)
-      const max = el.scrollHeight - el.clientHeight
-      current.direction ??= el.scrollTop <= 1 ? "down" : "up"
-      const before = el.scrollTop
-      writeScrollTop(
-        el,
-        current.direction === "down"
-          ? Math.min(max, before + el.clientHeight)
-          : Math.max(0, before - el.clientHeight),
-      )
-      if (Math.abs(el.scrollTop - before) < 1) {
-        current.direction = current.direction === "down" ? "up" : "down"
-      }
-      current.stable = 0
+    const max = el.scrollHeight - el.clientHeight
+    if (max < 1) {
       current.frame = requestAnimationFrame(() => runPlacement(current))
       return
     }
 
-    const max = el.scrollHeight - el.clientHeight
-    if (max < 1) {
+    let target: HTMLElement | undefined
+
+    if (current.replyKey) {
+      target = replyElementByKey(el, current.replyKey)
+      if (!target) {
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+    } else {
+      if (!current.replySearching) {
+        const prompt = messageElement(current.target)
+        if (!prompt || !el.contains(prompt)) {
+          if (!current.hashTried) {
+            current.hashTried = true
+            // Move the app's follow state before the hash seek so it cannot pull
+            // the viewport back to the end while the app reveals the target.
+            detachFollow(el, current)
+            current.reveal = startRevealWait(el.scrollTop, performance.now())
+            log("placement reveal", {
+              key: current.key,
+              target: current.target,
+              method: "hash",
+              top: Math.round(el.scrollTop),
+              max: Math.round(max),
+            })
+            revealByHash(current.target)
+          } else if (current.reveal) {
+            const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
+            current.reveal = step.action === "wait" ? step.wait : undefined
+            if (step.action === "wait") {
+              current.frame = requestAnimationFrame(() => runPlacement(current))
+              return
+            }
+            log("placement wait over", {
+              key: current.key,
+              reason: step.reason,
+              frames: step.wait.frames,
+              moved: step.wait.moved,
+              top: Math.round(el.scrollTop),
+            })
+          }
+
+          if (current.reveal) {
+            // The app is still handling the hash route; let it move the view.
+            current.stable = 0
+            current.frame = requestAnimationFrame(() => runPlacement(current))
+            return
+          }
+
+          detachFollow(el, current)
+          current.direction ??= el.scrollTop <= 1 ? "down" : "up"
+          const before = el.scrollTop
+          writeScrollTop(
+            el,
+            current.direction === "down"
+              ? Math.min(max, before + el.clientHeight)
+              : Math.max(0, before - el.clientHeight),
+          )
+          if (Math.abs(el.scrollTop - before) < 1) {
+            current.direction = current.direction === "down" ? "up" : "down"
+          }
+          current.stable = 0
+          current.frame = requestAnimationFrame(() => runPlacement(current))
+          return
+        }
+
+        if (session.hasReplyText) {
+          current.replySearching = true
+          log("placement search", {
+            key: current.key,
+            target: current.target,
+            top: Math.round(el.scrollTop),
+            max: Math.round(max),
+          })
+        } else {
+          target = prompt
+        }
+      }
+
+      if (!target && current.replySearching) {
+        const reply = replyTextElement(el, current.target)
+        if (reply) {
+          target = reply
+          const key = replyRowKey(reply)
+          if (key) {
+            current.replyKey = key
+            log("placement align", {
+              key: current.key,
+              target: current.target,
+              row: key,
+              top: Math.round(el.scrollTop),
+              max: Math.round(max),
+            })
+          }
+        } else if (el.scrollTop >= max - SCROLL_EPSILON) {
+          // The reply text row never mounted. Leave the settled end visible.
+          current.replyEndStable = (current.replyEndStable ?? 0) + 1
+          current.stable = 0
+          if ((current.replyEndStable ?? 0) >= STABLE_FRAMES) {
+            remember(current.key, el)
+            return finishRestore("no reply text")
+          }
+          current.frame = requestAnimationFrame(() => runPlacement(current))
+          return
+        } else {
+          current.replyEndStable = 0
+          detachFollow(el, current)
+          const step = Math.max(80, Math.floor(visibleTimelineHeight(el) * 0.6))
+          writeScrollTop(el, Math.min(max, el.scrollTop + step))
+          current.stable = 0
+          current.frame = requestAnimationFrame(() => runPlacement(current))
+          return
+        }
+      }
+    }
+
+    if (!target) {
       current.frame = requestAnimationFrame(() => runPlacement(current))
       return
     }
@@ -685,7 +812,7 @@ function start(
     const targetTop = Math.max(0, target.getBoundingClientRect().top - box.top + el.scrollTop - inset)
 
     if (targetTop > max + SCROLL_EPSILON) {
-      // The turn is shorter than the viewport, or its rows are still measuring.
+      // The reply is shorter than the viewport, or its rows are still measuring.
       // Keep the end visible; finish once the height stops growing.
       writeScrollTop(el, max)
       current.stable = 0
@@ -694,7 +821,7 @@ function start(
       current.shortHeight = height
       if ((current.shortStable ?? 0) >= SHORT_STABLE_FRAMES) {
         remember(current.key, el)
-        return finishRestore("short turn")
+        return finishRestore("short reply")
       }
       current.frame = requestAnimationFrame(() => runPlacement(current))
       return

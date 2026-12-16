@@ -104,8 +104,8 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
             description={
               <div>
                 <div>
-                  Where to land when a session opens at the end or has no saved position. Mid-reply positions are always
-                  restored exactly.
+                  Where to land when a session opens at the end or has no saved position. A position inside an
+                  assistant reply is always restored exactly; a position inside the prompt is the start of the turn.
                 </div>
                 <div style={{ "margin-top": "6px" }}>
                   <div>
@@ -116,13 +116,14 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
                     open at the end.
                   </div>
                   <div>
-                    <strong>Start of the last turn (always)</strong> — align the last prompt whenever the turn is taller
-                    than the window, even when nothing new arrived; shorter turns open at the end.
+                    <strong>Start of the last turn (always)</strong> — align the first assistant text of the last turn
+                    whenever the reply is taller than the window, even when nothing new arrived; shorter replies open
+                    at the end. Falls back to the last prompt before the reply text exists.
                   </div>
                   <div>
-                    <strong>Start of the last turn (new output)</strong> — align the last prompt after new output
-                    arrived while you were away; with no new output, open at the end. A session with no saved position
-                    still opens at the last prompt when the turn is taller.
+                    <strong>Start of the last turn (new output)</strong> — align the first assistant text of the last
+                    turn after new output arrived while you were away; with no new output, open at the end. A session
+                    with no saved position still opens at the reply text when the reply is taller.
                   </div>
                   <div>While a reply is running, <strong>While a reply streams</strong> below decides what happens.</div>
                 </div>

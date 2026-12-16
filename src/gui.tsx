@@ -63,12 +63,21 @@ export default Plugin.define({
         const current = ctx.sessions.current()
         if (!current) return undefined
         const messages = current.server.data.session.message.list(current.id)
-        const lastUser = messages.findLast((message) => message.type === "user")
+        const lastUserIndex = messages.findLastIndex((message) => message.type === "user")
+        const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined
+        const hasReplyText =
+          lastUserIndex >= 0 &&
+          messages.slice(lastUserIndex + 1).some(
+            (message) =>
+              message.type === "assistant" &&
+              message.content.some((part) => part.type === "text" && part.text.trim().length > 0),
+          )
         return {
           key: current.key,
           visit: current.visit,
           idle: current.server.data.session.status(current.id) === "idle",
           lastUserMessageID: lastUser?.id,
+          hasReplyText,
         }
       },
       memory: {

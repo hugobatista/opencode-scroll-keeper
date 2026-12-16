@@ -26,12 +26,14 @@ shared by every Desktop window.
   **When at the bottom** to decide between the newest content and your saved
   position.
 - **Start of the last turn:** an opt-in placement for long sessions. **Start of
-  the last turn (always)** starts at the last prompt when the session opens at
-  the end or has no saved position, and the last turn is taller than the window.
-  **Start of the last turn (new output)** does the same after new output arrived
-  while you were away, or when there is no saved position; with no new output it
-  stays at the end. Shorter turns stay at the end. Mid-reply positions are always
-  restored exactly.
+  the last turn (always)** starts at the first assistant text of the last reply
+  when the session opens at the end or has no saved position, and the reply is
+  taller than the window; it falls back to the last prompt before the reply text
+  starts. **Start of the last turn (new output)** does the same after new output
+  arrived while you were away, or when there is no saved position; with no new
+  output it stays at the end. Shorter replies stay at the end. Positions inside
+  an assistant reply are always restored exactly; a position inside the prompt is
+  the start of the turn.
 - **New output:** with **Keep my position**, you can keep the old position even
   when the session received output while you were away. The app's **Jump to
   latest** button takes you to the newest content when you are ready.
@@ -112,7 +114,7 @@ its **About** section. When the plugin is disabled, only **General → Enabled**
 | Setting | Default | Description |
 |---|---|---|
 | `enabled` | `true` | Keep the Desktop timeline position when you switch sessions. Off stops all automatic placement and saving. |
-| `bottomPlacement` | `"keep"` | Where to land when a session opens at the end or has no saved position. `"follow"`: newest content. `"keep"`: your position when new output arrived; otherwise the end. `"last-turn"`: the last prompt when the turn is taller than the viewport; otherwise the end. `"last-turn-on-new-output"`: the last prompt after new output arrived while you were away; with no new output, the end. A session with no saved position still opens at the last prompt when the turn is taller. Mid-reply positions are always restored exactly. |
+| `bottomPlacement` | `"keep"` | Where to land when a session opens at the end or has no saved position. `"follow"`: newest content. `"keep"`: your position when new output arrived; otherwise the end. `"last-turn"`: the first assistant text of the last reply when it is taller than the viewport; otherwise the end, falling back to the last prompt before the reply text starts. `"last-turn-on-new-output"`: the same after new output arrived while you were away; with no new output, the end. A session with no saved position still opens at the reply text when it is taller. Positions inside an assistant reply are always restored exactly; a position inside the prompt is the start of the turn. |
 | `streamPlacement` | `"keep"` | What sending a prompt does while its reply streams. `"follow"`: jump to the new turn and follow the whole reply. `"keep"`: leave the view where it is; follow only when it was already at the end. `"start"`: jump to the new turn, follow until it fills the window, then hold the last prompt at the top. Short replies still follow to the end. |
 | `restoreOnReopen` | `true` | Also apply the position on Home → Back, reload and a fresh open. Off applies only on a direct switch between sessions. |
 | `persistAcrossReload` | `true` | Save new positions in the app storage so they survive a reload. Shared by all Desktop windows. Off stops new saves; existing positions stay until pruned. |
@@ -130,18 +132,20 @@ exactly.
 | You left... | `follow` | `keep` | `last-turn` | `last-turn-on-new-output` |
 |---|---|---|---|---|
 | Mid-reply | exact position | exact position | exact position | exact position |
-| At the end, no new output | end | end | last prompt if the turn is taller than the viewport; otherwise end | end |
-| At the end, new output | newest content | saved position | last prompt if the turn is taller than the viewport; otherwise newest content | last prompt if the turn is taller than the viewport; otherwise newest content |
-| No saved position | end | end | last prompt if the turn is taller than the viewport; otherwise end | last prompt if the turn is taller than the viewport; otherwise end |
+| At the end, no new output | end | end | reply text if taller than the viewport; otherwise end | end |
+| At the end, new output | newest content | saved position | reply text if taller than the viewport; otherwise newest content | reply text if taller than the viewport; otherwise newest content |
+| No saved position | end | end | reply text if taller than the viewport; otherwise end | reply text if taller than the viewport; otherwise end |
 
 A turn is one prompt and its reply. Both **Start of the last turn** modes align
-that prompt, not the first line of the assistant text. They apply only when the
-session is idle; while a reply is running, **While a reply streams** decides what
-happens. **Start of the last turn (new output)** replaces the end only when the
-session gained output while you were away; with no new output it stays at the
-end. With no saved position, both last-turn modes open at the last prompt when
-the turn is taller. **Apply on reopen** gates all of the table on Home → Back,
-reload and a fresh open.
+the first assistant text of the reply, falling back to the last prompt before
+the reply text starts. They apply only when the session is idle; while a reply is
+running, **While a reply streams** decides what happens. **Start of the last turn
+(new output)** replaces the end only when the session gained output while you
+were away; with no new output it stays at the end. With no saved position, both
+last-turn modes open at the reply text when the reply is taller. A saved position
+inside the prompt is the start of the turn and does not block the placement; a
+position inside an assistant reply is restored exactly. **Apply on reopen** gates
+all of the table on Home → Back, reload and a fresh open.
 
 ### While a reply streams
 
@@ -167,7 +171,9 @@ key action in the timeline releases the hold; the app's **Jump to latest** butto
 resumes following.
 
 The plugin does not add a message-navigation command. Manual navigation remains
-with the app.
+with the app. While a session opens, the placement may step through the loaded
+turn until the first assistant text row mounts; the view settles at the end if
+it never appears.
 
 ### Debug log
 
@@ -254,17 +260,20 @@ the app follow the newest content. If no new output arrived, it stays at the end
 
 With `bottomPlacement: "last-turn"`, the keeper reads the newest prompt from the
 session data, falling back to the last mounted row's `data-message-id` only when
-the viewport is already at the end, and opens there when the session is idle and
-that turn is taller than the viewport. With `"last-turn-on-new-output"`, it first
-checks whether the session gained output while you were away; the grown scroll
-range is enough, so it does not jump to the end to read the last row. With no new
-output, it stays at the end. Both modes use the app's `#message-<id>` permalink to
-reveal the prompt when the row is not mounted. The keeper waits for the app's own
-hash navigation before falling back to an incremental reveal, so the two do not
-scroll against each other. It then aligns the prompt below the sticky header. If
-the prompt cannot reach the top, the turn is shorter than the viewport and the
-keeper leaves the timeline at the end. Mid-reply positions are never replaced by
-this placement.
+the viewport is already at the end. When the prompt row is not mounted it uses
+the app's `#message-<id>` permalink to reveal the turn, waits for the app's own
+hash navigation before falling back to an incremental reveal, and then finds the
+first assistant text row of that turn in the DOM. If the text row is not mounted
+yet, it steps down from the start of the turn until it appears. It opens there
+when the session is idle and the reply text is taller than the viewport. With
+`"last-turn-on-new-output"`, it first checks whether the session gained output
+while you were away; a grown scroll range or an assistant row below a saved
+prompt is enough, so it does not jump to the end to read the last row. With no
+new output, it stays at the end. Once the reply text row is found, the keeper
+aligns it below the sticky header. If it cannot reach the top, the reply is
+shorter than the viewport and the keeper leaves the timeline at the end. A saved
+prompt position is the start of the turn, not a mid-reply position; a saved
+position inside an assistant reply is never replaced by this placement.
 
 With `streamPlacement: "follow"` or `"start"`, the keeper listens for the active
 session's `session.inbox.enqueued` event. When a prompt arrives, it cancels a
@@ -293,12 +302,15 @@ position to apply.
   break the keeper.
 - The saved position must be inside the loaded history. A very old position in a
   paged session can fall back to the end.
-- **Start of the last turn** aligns the last prompt, not the first line of the
-  assistant text; the app has no separate anchor for the assistant text. It
-  applies when a session opens idle. While a reply is running,
+- **Start of the last turn** aligns the first assistant text of the last turn,
+  falling back to the last prompt before the reply text starts; the app has no
+  separate anchor for the assistant text, so the keeper locates its row in the
+  DOM. It applies when a session opens idle. While a reply is running,
   `streamPlacement` decides; `"start"` holds the last prompt once the turn is
   taller than the window. **Start of the last turn (new output)** also requires
-  output to have arrived while you were away; otherwise it stays at the end.
+  output to have arrived while you were away; otherwise it stays at the end. A
+  saved prompt position is the turn start; a saved position inside an assistant
+  reply restores exactly.
 - The hold re-checks the viewport every frame while a reply streams. The cost is
   small next to the app's own token rendering, but it is continuous for the
   length of a turn.

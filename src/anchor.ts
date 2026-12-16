@@ -40,9 +40,21 @@ export function reachable(entry: Saved, max: number): boolean {
   return max + SCROLL_EPSILON >= entry.top
 }
 
+/** A row key at the turn start: the prompt or the gap before it. */
+export function isUserRow(key: string | undefined): boolean {
+  return key?.startsWith("user-message:") === true || key?.startsWith("turn-gap:") === true
+}
+
+/** A row key inside an assistant reply. */
+export function isAssistantRow(key: string | undefined): boolean {
+  return key?.startsWith("assistant-part:") === true
+}
+
 /** Whether the session gained output while the reader was away. */
 export function hasNewOutput(entry: Saved, lastRowKey: string | undefined, max: number): boolean {
   if (entry.lastRowKey !== undefined && lastRowKey !== undefined && entry.lastRowKey !== lastRowKey) return true
+  // The reader was at the prompt and an assistant reply now exists below it.
+  if (isUserRow(entry.rowKey) && isAssistantRow(lastRowKey)) return true
   return max > entry.max + SCROLL_EPSILON
 }
 

@@ -38,10 +38,12 @@ export type PluginSettings = {
   readonly enabled: boolean
   /**
    * Where to land when a session opens at the end or has no saved position.
-   * `last-turn` always starts at the newest prompt when the turn is taller than
-   * the viewport; `last-turn-on-new-output` only does so after new output
-   * arrived while away. While a reply runs, `streamPlacement` decides.
-   * Mid-reply positions are always restored exactly.
+   * `last-turn` aligns the first assistant text of the last turn when it is
+   * taller than the viewport, falling back to the newest prompt before the text
+   * exists; `last-turn-on-new-output` only does so after new output arrived
+   * while away. While a reply runs, `streamPlacement` decides. Positions inside
+   * an assistant reply are always restored exactly; a position inside the
+   * prompt is the start of the turn.
    */
   readonly bottomPlacement: BottomPlacement
   /**
@@ -93,7 +95,7 @@ export function isStreamPlacement(value: unknown): value is StreamPlacement {
   return typeof value === "string" && (STREAM_PLACEMENTS as readonly string[]).includes(value)
 }
 
-/** Both last-turn placements target the last prompt; only one requires new output. */
+/** Both last-turn placements align the first assistant text of the last turn; only one requires new output. */
 export function isLastTurnPlacement(value: BottomPlacement): boolean {
   return value === "last-turn" || value === "last-turn-on-new-output"
 }
