@@ -13,7 +13,7 @@ export const BOTTOM_PLACEMENT_OPTIONS: readonly { value: BottomPlacement; label:
   { value: "last-turn-on-new-output", label: "Start of the last turn (new output)" },
 ]
 
-export const STREAM_PLACEMENTS = ["follow", "keep", "start"] as const
+export const STREAM_PLACEMENTS = ["follow", "keep", "start", "reply-start"] as const
 
 export type StreamPlacement = (typeof STREAM_PLACEMENTS)[number]
 
@@ -21,6 +21,7 @@ export const STREAM_PLACEMENT_OPTIONS: readonly { value: StreamPlacement; label:
   { value: "follow", label: "Follow the reply" },
   { value: "keep", label: "Keep my position" },
   { value: "start", label: "Keep the start in view" },
+  { value: "reply-start", label: "Keep the reply start in view" },
 ]
 
 export const RETENTION_OPTIONS: readonly { value: Retention; label: string }[] = [
@@ -50,7 +51,8 @@ export type PluginSettings = {
    * What sending a prompt does while its reply streams. `follow` jumps to the
    * new turn and follows the whole reply; `keep` leaves the view where it is,
    * following only when it was already at the end; `start` jumps to the new
-   * turn, follows until it fills the window, then holds its start.
+   * turn, follows until it fills the window, then holds its start (the prompt);
+   * `reply-start` follows the same way but holds the first assistant text.
    */
   readonly streamPlacement: StreamPlacement
   /** Apply on Home → Back, reload and a fresh open, not only on a direct switch. */
@@ -98,6 +100,11 @@ export function isStreamPlacement(value: unknown): value is StreamPlacement {
 /** Both last-turn placements align the first assistant text of the last turn; only one requires new output. */
 export function isLastTurnPlacement(value: BottomPlacement): boolean {
   return value === "last-turn" || value === "last-turn-on-new-output"
+}
+
+/** Both start placements follow a short turn and hold its anchor once it can fill the window. */
+export function holdsStreamPlacement(value: StreamPlacement): boolean {
+  return value === "start" || value === "reply-start"
 }
 
 /** The setting that replaced the old `preserveOnNewOutput` boolean. */

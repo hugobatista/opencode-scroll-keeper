@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   STREAM_PLACEMENTS,
   STREAM_PLACEMENT_OPTIONS,
+  holdsStreamPlacement,
   isLastTurnPlacement,
   sanitizeSettings,
   settingsFromEnvelope,
@@ -66,6 +67,19 @@ test("recognizes both last-turn placements", () => {
   expect(isLastTurnPlacement("last-turn")).toBe(true)
   expect(isLastTurnPlacement("last-turn-on-new-output")).toBe(true)
   expect(isLastTurnPlacement("keep")).toBe(false)
+})
+
+test("recognizes both stream hold placements", () => {
+  expect(holdsStreamPlacement("start")).toBe(true)
+  expect(holdsStreamPlacement("reply-start")).toBe(true)
+  expect(holdsStreamPlacement("follow")).toBe(false)
+  expect(holdsStreamPlacement("keep")).toBe(false)
+})
+
+test("offers a separate label for keeping the reply start in view", () => {
+  expect(STREAM_PLACEMENT_OPTIONS.find((option) => option.value === "reply-start")?.label).toBe(
+    "Keep the reply start in view",
+  )
 })
 
 test("falls back for an unknown bottom placement", () => {

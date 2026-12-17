@@ -20,6 +20,7 @@ import {
   type HoldIdle,
 } from "./stream"
 import {
+  holdsStreamPlacement,
   isLastTurnPlacement,
   retentionCutoff,
   type BottomPlacement,
@@ -47,6 +48,8 @@ const HOLD_FRAME_GAP_MS = 500
 const HOLD_VIEWPORT_GRACE_MS = 2_000
 /** Frames a hold walks the viewport looking for an unmounted prompt before it stops. */
 const HOLD_REVEAL_FRAMES = 120
+/** Frames a pinned reply row may be missing from the mounted timeline before searching again. */
+const HOLD_ROW_MISSING_FRAMES = 30
 
 export type ScrollMemoryAdapter = {
   read: () => Record<string, Saved>
@@ -118,10 +121,11 @@ type Restore = {
 /**
  * A running turn whose start the keeper holds in view.
  *
- * The hold follows the end until the last turn can fill the viewport, then
- * detaches the app's follow state and pins the turn's top. It lives until the
- * session goes idle, the reader interacts, the session changes or the setting
- * changes.
+ * `start` holds the turn's prompt; `reply-start` holds the first assistant text
+ * of the reply. The hold follows the end until the anchor can fill the viewport,
+ * then detaches the app's follow state and pins the anchor's top. It lives until
+ * the session goes idle, the reader interacts, the session changes or the
+ * setting changes.
  */
 type Hold = {
   key: string
@@ -131,6 +135,8 @@ type Hold = {
   sawRunning: boolean
   /** The last turn's user message. */
   target?: string
+  /** Which start placement the hold currently honors. */
+  anchor?: "prompt" | "reply"
   /** Where the target came from: the prompt event wins until it proves wrong. */
   targetSource?: "event" | "data"
   /** When the target was set, so a mismatched id can fall back to the session data. */
@@ -147,6 +153,16 @@ type Hold = {
   direction?: "up" | "down"
   /** Frames spent walking the viewport for the target. */
   revealTries?: number
+  /** The timeline row key of the first assistant reply text row once found. */
+  replyKey?: string
+  /** Walking down from the prompt to find the first mounted reply text row. */
+  replySearching?: boolean
+  /** Frames the pinned reply row has been missing from the mounted timeline. */
+  replyMissing?: number
+  /** Frames waited at the end for a reply text row that never mounted. */
+  replyEndStable?: number
+  /** The reply text row never mounted; keep following the end until idle. */
+  replyUnavailable?: boolean
   /** The held position was saved as `atBottom: false` once. */
   held?: boolean
   /** The offset the hold last wrote, to tell a manual jump to the end from growth. */
@@ -628,7 +644,7 @@ function start(
     const session = options.session()
     if (!session) return finishRestore("gone")
     if (!session.idle) {
-      if (options.streamPlacement() === "start") {
+      if (holdsStreamPlacement(options.streamPlacement())) {
         // The session started while the placement was pending: hold the start
         // of the new turn instead of following it to the end.
         finishRestore("stream hold")
@@ -982,6 +998,11 @@ function start(
     current.reveal = undefined
     current.direction = undefined
     current.revealTries = 0
+    current.replyKey = undefined
+    current.replySearching = false
+    current.replyMissing = 0
+    current.replyEndStable = 0
+    current.replyUnavailable = false
     current.held = false
     current.offset = undefined
     current.logged = undefined
@@ -989,6 +1010,108 @@ function start(
 
   const scheduleHold = (current: Hold) => {
     current.frame = requestAnimationFrame(() => runHold(current))
+  }
+
+  /**
+   * Return the mounted prompt row, or advance the reveal by one frame. When it
+   * returns undefined the caller only returns: the hold was rescheduled or
+   * settled here.
+   */
+  const revealHoldPrompt = (
+    current: Hold,
+    el: HTMLElement,
+    targetId: string,
+    candidate: HTMLElement | undefined,
+    max: number,
+    session: { readonly idle: boolean },
+    isSettled: () => boolean,
+  ): HTMLElement | undefined => {
+    const prompt = candidate && el.contains(candidate) ? candidate : messageElement(targetId)
+    if (prompt && el.contains(prompt)) return prompt
+
+    if (isSettled()) {
+      followEnd(el, current)
+      remember(current.key, el)
+      cancelHold("idle")
+      return undefined
+    }
+
+    if (current.awaiting || session.idle) {
+      // The target belongs to the newest turn and mounts at the end. Do not
+      // walk the viewport up to look for it while the app is still placing it
+      // or after the session went idle for the final layout.
+      followEnd(el, current)
+      if (current.logged !== "follow") {
+        current.logged = "follow"
+        log("hold follow", {
+          key: current.key,
+          target: targetId,
+          reason: current.awaiting ? "awaiting target" : "idle target",
+        })
+      }
+      if (!session.idle && performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS) {
+        current.awaiting = false
+      }
+      scheduleHold(current)
+      return undefined
+    }
+
+    if (!current.hashTried) {
+      current.hashTried = true
+      detachFollow(el, current)
+      current.reveal = startRevealWait(el.scrollTop, performance.now())
+      log("hold reveal", { key: current.key, target: targetId, method: "hash" })
+      revealByHash(targetId)
+      scheduleHold(current)
+      return undefined
+    }
+
+    if (current.reveal) {
+      const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
+      current.reveal = step.action === "wait" ? step.wait : undefined
+      if (step.action === "wait") {
+        scheduleHold(current)
+        return undefined
+      }
+      log("hold wait over", { key: current.key, reason: step.reason })
+    }
+
+    current.revealTries = (current.revealTries ?? 0) + 1
+    if (current.revealTries > HOLD_REVEAL_FRAMES) {
+      // The target never mounts. Stop walking and keep the end visible until
+      // it appears; a permanent walk would fight the stream.
+      followEnd(el, current)
+      if (current.logged !== "follow") {
+        current.logged = "follow"
+        log("hold reveal gave up", {
+          key: current.key,
+          target: targetId,
+          tries: current.revealTries,
+        })
+      }
+      scheduleHold(current)
+      return undefined
+    }
+
+    detachFollow(el, current)
+    current.direction ??= el.scrollTop <= 1 ? "down" : "up"
+    const before = el.scrollTop
+    writeScrollTop(
+      el,
+      current.direction === "down"
+        ? Math.min(max, before + el.clientHeight)
+        : Math.max(0, before - el.clientHeight),
+    )
+    if (Math.abs(el.scrollTop - before) < 1) {
+      current.direction = current.direction === "down" ? "up" : "down"
+    }
+
+    if (current.logged !== "follow") {
+      current.logged = "follow"
+      log("hold follow", { key: current.key, target: targetId, reason: "target not mounted" })
+    }
+    scheduleHold(current)
+    return undefined
   }
 
   const runHold = (current: Hold) => {
@@ -1000,10 +1123,29 @@ function start(
     }
 
     if (activeKey !== current.key) return cancelHold("gone")
-    if (options.streamPlacement() !== "start") return cancelHold("setting changed")
+    const placement = options.streamPlacement()
+    if (!holdsStreamPlacement(placement)) return cancelHold("setting changed")
 
     const session = options.session()
     if (!session || session.key !== current.key) return cancelHold("session changed")
+
+    const anchor = placement === "reply-start" ? "reply" : "prompt"
+    if (current.anchor !== anchor) {
+      // A placement change between start and reply-start retargets the hold.
+      current.anchor = anchor
+      current.hashTried = false
+      current.reveal = undefined
+      current.direction = undefined
+      current.revealTries = 0
+      current.replyKey = undefined
+      current.replySearching = false
+      current.replyMissing = 0
+      current.replyEndStable = 0
+      current.replyUnavailable = false
+      current.held = false
+      current.offset = undefined
+      current.logged = undefined
+    }
 
     const now = performance.now()
     const gap = current.lastFrameAt === undefined ? 0 : now - current.lastFrameAt
@@ -1119,87 +1261,192 @@ function start(
       return
     }
 
-    const target = targetId === previousTarget ? mounted : messageElement(targetId)
-    if (!target || !el.contains(target)) {
-      if (isSettled()) {
-        followEnd(el, current)
-        remember(current.key, el)
-        return cancelHold("idle")
-      }
+    const promptCandidate = targetId === previousTarget ? mounted : undefined
+    let target: HTMLElement | undefined
+    let targetRow: string | undefined
 
-      if (current.awaiting || session.idle) {
-        // The target belongs to the newest turn and mounts at the end. Do not
-        // walk the viewport up to look for it while the app is still placing it
-        // or after the session went idle for the final layout.
+    if (anchor === "prompt") {
+      target = revealHoldPrompt(current, el, targetId, promptCandidate, max, session, isSettled)
+      if (!target) return
+      current.awaiting = false
+    } else {
+      if (current.replyUnavailable) {
         followEnd(el, current)
         if (current.logged !== "follow") {
           current.logged = "follow"
           log("hold follow", {
             key: current.key,
             target: targetId,
-            reason: current.awaiting ? "awaiting target" : "idle target",
+            reason: "reply text unavailable",
+            top: Math.round(el.scrollTop),
+            max: Math.round(max),
           })
         }
-        if (!session.idle && performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS) {
-          current.awaiting = false
+        if (isSettled()) {
+          remember(current.key, el)
+          return cancelHold("idle")
         }
         scheduleHold(current)
         return
       }
 
-      if (!current.hashTried) {
-        current.hashTried = true
-        detachFollow(el, current)
-        current.reveal = startRevealWait(el.scrollTop, performance.now())
-        log("hold reveal", { key: current.key, target: targetId, method: "hash" })
-        revealByHash(targetId)
-        scheduleHold(current)
-        return
+      if (current.replyKey) {
+        const reply = replyElementByKey(el, current.replyKey)
+        if (reply && el.contains(reply)) {
+          target = reply
+          targetRow = current.replyKey
+          current.replyMissing = 0
+        } else if (current.held) {
+          current.replyMissing = (current.replyMissing ?? 0) + 1
+          if (current.replyMissing <= HOLD_ROW_MISSING_FRAMES) {
+            if (isSettled()) {
+              remember(current.key, el, { held: true })
+              return cancelHold("idle")
+            }
+            scheduleHold(current)
+            return
+          }
+          current.replyKey = undefined
+          current.replyMissing = 0
+          current.held = false
+          current.offset = undefined
+          current.logged = undefined
+        } else {
+          current.replyKey = undefined
+        }
       }
 
-      if (current.reveal) {
-        const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
-        current.reveal = step.action === "wait" ? step.wait : undefined
-        if (step.action === "wait") {
+      if (!target && current.replySearching) {
+        const reply = replyTextElement(el, targetId)
+        if (reply) {
+          target = reply
+          const key = replyRowKey(reply)
+          if (key) current.replyKey = key
+          targetRow = key ?? current.replyKey
+          current.replySearching = false
+          current.replyEndStable = 0
+          current.awaiting = false
+          log("hold reply", {
+            key: current.key,
+            target: targetId,
+            row: targetRow,
+            top: Math.round(el.scrollTop),
+            max: Math.round(max),
+          })
+        } else if (el.scrollTop >= max - SCROLL_EPSILON) {
+          current.replyEndStable = (current.replyEndStable ?? 0) + 1
+          if ((current.replyEndStable ?? 0) >= STABLE_FRAMES) {
+            current.replySearching = false
+            current.replyUnavailable = true
+          }
+          followEnd(el, current)
+          if (current.logged !== "follow") {
+            current.logged = "follow"
+            log("hold follow", {
+              key: current.key,
+              target: targetId,
+              reason: "searching reply text",
+              top: Math.round(el.scrollTop),
+              max: Math.round(max),
+            })
+          }
+          if (isSettled()) {
+            remember(current.key, el)
+            return cancelHold("idle")
+          }
+          scheduleHold(current)
+          return
+        } else {
+          current.replyEndStable = 0
+          detachFollow(el, current)
+          const step = Math.max(80, Math.floor(visibleTimelineHeight(el) * 0.6))
+          writeScrollTop(el, Math.min(max, el.scrollTop + step))
+          if (isSettled()) {
+            remember(current.key, el)
+            return cancelHold("idle")
+          }
           scheduleHold(current)
           return
         }
-        log("hold wait over", { key: current.key, reason: step.reason })
       }
 
-      current.revealTries = (current.revealTries ?? 0) + 1
-      if (current.revealTries > HOLD_REVEAL_FRAMES) {
-        // The target never mounts. Stop walking and keep the end visible until
-        // it appears; a permanent walk would fight the stream.
-        followEnd(el, current)
-        if (current.logged !== "follow") {
-          current.logged = "follow"
-          log("hold reveal gave up", {
+      if (!target && !current.replyKey && !current.replySearching) {
+        const reply = replyTextElement(el, targetId)
+        if (reply) {
+          target = reply
+          const key = replyRowKey(reply)
+          if (key) current.replyKey = key
+          targetRow = key ?? current.replyKey
+          current.replyEndStable = 0
+          current.awaiting = false
+          if (key) {
+            log("hold reply", {
+              key: current.key,
+              target: targetId,
+              row: key,
+              top: Math.round(el.scrollTop),
+              max: Math.round(max),
+            })
+          }
+        } else if (!session.hasReplyText) {
+          // The reply has not produced text yet: follow the end until it does.
+          current.held = false
+          current.offset = undefined
+          followEnd(el, current)
+          if (current.logged !== "follow") {
+            current.logged = "follow"
+            log("hold follow", {
+              key: current.key,
+              target: targetId,
+              reason: "awaiting reply text",
+              top: Math.round(el.scrollTop),
+              max: Math.round(max),
+            })
+          }
+          if (isSettled()) {
+            remember(current.key, el)
+            return cancelHold("idle")
+          }
+          scheduleHold(current)
+          return
+        } else {
+          // The reply text exists but is not mounted near the viewport. Reveal
+          // the prompt, then step down from the turn start to find its first
+          // text row, as an idle last-turn placement does.
+          const prompt = revealHoldPrompt(current, el, targetId, promptCandidate, max, session, isSettled)
+          if (!prompt) return
+          current.awaiting = false
+          const inset = stickyInset(el)
+          const box = el.getBoundingClientRect()
+          const promptTop = Math.max(0, prompt.getBoundingClientRect().top - box.top + el.scrollTop - inset)
+          detachFollow(el, current)
+          writeScrollTop(el, clamp(promptTop, 0, max))
+          current.replySearching = true
+          current.replyEndStable = 0
+          current.held = false
+          current.offset = undefined
+          current.logged = undefined
+          log("hold search", {
             key: current.key,
             target: targetId,
-            tries: current.revealTries,
+            top: Math.round(el.scrollTop),
+            max: Math.round(max),
           })
+          if (isSettled()) {
+            remember(current.key, el)
+            return cancelHold("idle")
+          }
+          scheduleHold(current)
+          return
         }
-        scheduleHold(current)
-        return
       }
+    }
 
-      detachFollow(el, current)
-      current.direction ??= el.scrollTop <= 1 ? "down" : "up"
-      const before = el.scrollTop
-      writeScrollTop(
-        el,
-        current.direction === "down"
-          ? Math.min(max, before + el.clientHeight)
-          : Math.max(0, before - el.clientHeight),
-      )
-      if (Math.abs(el.scrollTop - before) < 1) {
-        current.direction = current.direction === "down" ? "up" : "down"
-      }
-
-      if (current.logged !== "follow") {
-        current.logged = "follow"
-        log("hold follow", { key: current.key, target: targetId, reason: "target not mounted" })
+    if (!target) {
+      // Waiting for a pinned reply row that is temporarily unmounted.
+      if (isSettled()) {
+        remember(current.key, el, { held: true })
+        return cancelHold("idle")
       }
       scheduleHold(current)
       return
@@ -1210,7 +1457,7 @@ function start(
     const inset = stickyInset(el)
     const box = el.getBoundingClientRect()
     const targetTop = Math.max(0, target.getBoundingClientRect().top - box.top + el.scrollTop - inset)
-    const action = resolveStreamAction({ placement: options.streamPlacement(), targetTop, max })
+    const action = resolveStreamAction({ placement, targetTop, max })
 
     if (action === "follow") {
       current.held = false
@@ -1221,6 +1468,8 @@ function start(
         log("hold follow", {
           key: current.key,
           target: current.target,
+          anchor,
+          row: targetRow,
           targetTop: Math.round(targetTop),
           top: Math.round(el.scrollTop),
           max: Math.round(max),
@@ -1264,6 +1513,8 @@ function start(
       log("hold active", {
         key: current.key,
         target: current.target,
+        anchor,
+        row: targetRow,
         offset: Math.round(offset),
         targetTop: Math.round(targetTop),
         top: Math.round(el.scrollTop),
@@ -1280,7 +1531,7 @@ function start(
   }
 
   const startHold = (key: string, target?: string) => {
-    if (options.streamPlacement() !== "start") return
+    if (!holdsStreamPlacement(options.streamPlacement())) return
     // A live hold wins over a pending restore; the two loops must never write
     // the viewport at the same time.
     cancelRestore("hold")
@@ -1311,8 +1562,8 @@ function start(
 
   const scheduleRestore = (key: string, allowHold = true) => {
     // An opening action and a live stream hold must not write the viewport together.
-    if (options.streamPlacement() !== "start") cancelHold("placement")
-    if (hold?.key === key && options.streamPlacement() === "start") return
+    if (!holdsStreamPlacement(options.streamPlacement())) cancelHold("placement")
+    if (hold?.key === key && holdsStreamPlacement(options.streamPlacement())) return
 
     cancelRestore("reschedule")
 
@@ -1323,7 +1574,7 @@ function start(
 
     // A running session the reader was following holds the start of the new
     // turn. A saved mid-reply position still wins and is restored exactly.
-    if (allowHold && !idle && stream === "start" && (!entry || entry.atBottom)) {
+    if (allowHold && !idle && holdsStreamPlacement(stream) && (!entry || entry.atBottom)) {
       cancelHold("open hold")
       log("open action", { key, placement, stream, idle, action: "stream-hold", atBottom: entry?.atBottom })
       startHold(key)
@@ -1498,7 +1749,7 @@ function start(
     },
     streamChanged: () => {
       const placement = options.streamPlacement()
-      if (placement !== "start") {
+      if (!holdsStreamPlacement(placement)) {
         cancelHold("setting changed")
         return
       }
@@ -1517,7 +1768,7 @@ function start(
     },
     nudge: () => sync(),
     delivered: (key, messageID) => {
-      if (options.streamPlacement() !== "start") return
+      if (!holdsStreamPlacement(options.streamPlacement())) return
       sync()
       if (key !== activeKey) return
       cancelRestore("prompt delivered")
@@ -1535,7 +1786,7 @@ function start(
       if (!el || !el.isConnected || el.clientHeight === 0) return
 
       cancelRestore("prompt sent")
-      if (stream === "start") startHold(key, messageID)
+      if (holdsStreamPlacement(stream)) startHold(key, messageID)
 
       // A downward wheel releases an anchored reveal; on detached and following it changes nothing.
       el.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, bubbles: true, cancelable: true }))

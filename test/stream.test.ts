@@ -9,31 +9,39 @@ import {
   streamSettled,
 } from "../src/stream"
 
-test("only start holds", () => {
+test("follow and keep never hold", () => {
   for (const placement of ["follow", "keep"] as const) {
     expect(resolveStreamAction({ placement, targetTop: 10, max: 100 })).toBe("follow")
   }
 })
 
-test("start follows while the turn is shorter than the viewport", () => {
-  expect(resolveStreamAction({ placement: "start", targetTop: 102, max: 100 })).toBe("follow")
+test("start placements follow while the anchor is shorter than the viewport", () => {
+  for (const placement of ["start", "reply-start"] as const) {
+    expect(resolveStreamAction({ placement, targetTop: 102, max: 100 })).toBe("follow")
+  }
 })
 
-test("start holds once the turn can reach the top", () => {
-  expect(resolveStreamAction({ placement: "start", targetTop: 100, max: 100 })).toBe("hold")
-  expect(resolveStreamAction({ placement: "start", targetTop: 40, max: 100 })).toBe("hold")
+test("start placements hold once the anchor can reach the top", () => {
+  for (const placement of ["start", "reply-start"] as const) {
+    expect(resolveStreamAction({ placement, targetTop: 100, max: 100 })).toBe("hold")
+    expect(resolveStreamAction({ placement, targetTop: 40, max: 100 })).toBe("hold")
+  }
 })
 
 test("the tolerance boundary holds", () => {
-  expect(resolveStreamAction({ placement: "start", targetTop: 100 + SCROLL_EPSILON, max: 100 })).toBe("hold")
-  expect(resolveStreamAction({ placement: "start", targetTop: 100 + SCROLL_EPSILON + 0.5, max: 100 })).toBe(
-    "follow",
-  )
+  for (const placement of ["start", "reply-start"] as const) {
+    expect(resolveStreamAction({ placement, targetTop: 100 + SCROLL_EPSILON, max: 100 })).toBe("hold")
+    expect(resolveStreamAction({ placement, targetTop: 100 + SCROLL_EPSILON + 0.5, max: 100 })).toBe(
+      "follow",
+    )
+  }
 })
 
-test("start follows while the target or the range is unknown", () => {
-  expect(resolveStreamAction({ placement: "start", targetTop: undefined, max: 100 })).toBe("follow")
-  expect(resolveStreamAction({ placement: "start", targetTop: 0, max: 0 })).toBe("follow")
+test("start placements follow while the target or the range is unknown", () => {
+  for (const placement of ["start", "reply-start"] as const) {
+    expect(resolveStreamAction({ placement, targetTop: undefined, max: 100 })).toBe("follow")
+    expect(resolveStreamAction({ placement, targetTop: 0, max: 0 })).toBe("follow")
+  }
 })
 
 test("the hold stops short of the end", () => {

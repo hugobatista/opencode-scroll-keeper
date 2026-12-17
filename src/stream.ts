@@ -1,5 +1,5 @@
 import { SCROLL_EPSILON, clamp } from "./anchor"
-import type { StreamPlacement } from "./settings"
+import { holdsStreamPlacement, type StreamPlacement } from "./settings"
 
 /** How close to the end a held turn sits before the app's end probe could re-follow it. */
 export const HOLD_END_GUARD = 4
@@ -76,17 +76,18 @@ export function streamSettled(input: {
 /**
  * What to do while the active session runs.
  *
- * Only `start` holds. Until the last turn is taller than the viewport, following
- * the end is the only way to show the new content, so the caller keeps the end
- * visible. Once the turn can reach the top, holding is seamless: at that moment
- * the turn's top and the end of the content are the same offset.
+ * Only the start placements (`start` and `reply-start`) hold. Until the held
+ * anchor is tall enough to reach the top of the viewport, following the end is
+ * the only way to show the new content, so the caller keeps the end visible.
+ * Once the anchor can reach the top, holding is seamless: at that moment the
+ * anchor's top and the end of the content are the same offset.
  */
 export function resolveStreamAction(input: {
   readonly placement: StreamPlacement
   readonly targetTop: number | undefined
   readonly max: number
 }): StreamAction {
-  if (input.placement !== "start") return "follow"
+  if (!holdsStreamPlacement(input.placement)) return "follow"
   if (input.targetTop === undefined) return "follow"
   if (input.max < 1) return "follow"
   return input.targetTop > input.max + SCROLL_EPSILON ? "follow" : "hold"

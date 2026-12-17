@@ -146,8 +146,8 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
               <div>
                 <div>
                   What sending a prompt does while its reply streams. It also applies when a session opens while a
-                  reply is running; a mid-reply position is still restored exactly. With <strong>Keep the start in
-                  view</strong>, short replies still follow to the end.
+                  reply is running; a mid-reply position is still restored exactly. With either <strong>Keep the
+                  start in view</strong> mode, short replies still follow to the end.
                 </div>
                 <div style={{ "margin-top": "6px" }}>
                   <div>
@@ -159,7 +159,13 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
                   </div>
                   <div>
                     <strong>Keep the start in view</strong> — jump to the new turn, follow until it fills the window,
-                    then hold the start of the last turn. The app's <strong>Jump to latest</strong> button resumes
+                    then hold the start of the last turn (the prompt). The app's <strong>Jump to latest</strong>{" "}
+                    button resumes following.
+                  </div>
+                  <div>
+                    <strong>Keep the reply start in view</strong> — jump to the new turn, follow until it fills the
+                    window, then hold the first assistant text of the reply instead of the prompt. Before that text
+                    exists, keep following the end. The app's <strong>Jump to latest</strong> button resumes
                     following.
                   </div>
                 </div>

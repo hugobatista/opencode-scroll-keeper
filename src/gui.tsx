@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { createScrollKeeper } from "./keeper"
 import { ScrollMemorySchema } from "./memory"
 import { createSettingsSync } from "./settings-client"
-import { sanitizeSettings } from "./settings"
+import { holdsStreamPlacement, sanitizeSettings } from "./settings"
 import { createDebugClient } from "./debug-client"
 import { PluginSettingsPage } from "./settings-page"
 
@@ -118,7 +118,7 @@ export default Plugin.define({
         onCleanup(stopEnqueued)
 
         const stopDelivered =
-          settings().streamPlacement === "start"
+          holdsStreamPlacement(settings().streamPlacement)
             ? current.server.data.on("session.inbox.delivered", (event) => {
                 if (event.data.sessionID !== current.id) return
                 keeper.promptDelivered(current.key, event.data.inboxID)

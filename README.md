@@ -9,8 +9,8 @@ Persistent, configurable timeline memory for OpenCode Desktop.
 
 Remember where you were reading, restore it when you return, choose where a
 session opens when it is at the end, and choose whether a streaming reply follows
-the newest content or keeps its start in view. Positions survive reloads and are
-shared by every Desktop window.
+the newest content or holds the turn start or the reply start in view. Positions
+survive reloads and are shared by every Desktop window.
 
 > **A compatibility layer with its own value.** The Desktop timeline still has
 > gaps that this plugin fills today. It also adds capabilities the app does not
@@ -41,8 +41,9 @@ shared by every Desktop window.
   does. **Follow the reply** jumps to the new turn and follows the whole reply.
   **Keep my position** leaves the view where it is. **Keep the start in view**
   follows only until the turn fills the window, then holds the last prompt at the
-  top so the reply grows below it. The app's **Jump to latest** button resumes
-  following.
+  top so the reply grows below it. **Keep the reply start in view** follows the
+  same way but holds the first assistant text of the reply instead. The app's
+  **Jump to latest** button resumes following.
 - **Reopens:** choose whether Home → Back, a reload and a fresh open restore the
   saved position and start the stream hold, or only a direct switch between
   sessions does.
@@ -60,7 +61,8 @@ shared by every Desktop window.
   windows.
 - **Placement policy.** Choose Follow newest, Keep my position, or Start of the
   last turn (always or after new output) when a session opens, and Follow the
-  reply, Keep my position, or Keep the start in view while a reply streams.
+  reply, Keep my position, Keep the start in view, or Keep the reply start in
+  view while a reply streams.
 - **Defined edge cases.** New output, sending, streaming, reopens, short turns and
   running sessions have explicit behavior.
 - **Maintenance.** Prune old positions by retention, and use the file-backed
@@ -115,7 +117,7 @@ its **About** section. When the plugin is disabled, only **General → Enabled**
 |---|---|---|
 | `enabled` | `true` | Keep the Desktop timeline position when you switch sessions. Off stops all automatic placement and saving. |
 | `bottomPlacement` | `"keep"` | Where to land when a session opens at the end or has no saved position. `"follow"`: newest content. `"keep"`: your position when new output arrived; otherwise the end. `"last-turn"`: the first assistant text of the last reply when it is taller than the viewport; otherwise the end, falling back to the last prompt before the reply text starts. `"last-turn-on-new-output"`: the same after new output arrived while you were away; with no new output, the end. A session with no saved position still opens at the reply text when it is taller. Positions inside an assistant reply are always restored exactly; a position inside the prompt is the start of the turn. |
-| `streamPlacement` | `"keep"` | What sending a prompt does while its reply streams. `"follow"`: jump to the new turn and follow the whole reply. `"keep"`: leave the view where it is; follow only when it was already at the end. `"start"`: jump to the new turn, follow until it fills the window, then hold the last prompt at the top. Short replies still follow to the end. |
+| `streamPlacement` | `"keep"` | What sending a prompt does while its reply streams. `"follow"`: jump to the new turn and follow the whole reply. `"keep"`: leave the view where it is; follow only when it was already at the end. `"start"`: jump to the new turn, follow until it fills the window, then hold the last prompt at the top. `"reply-start"`: jump to the new turn, follow until it fills the window, then hold the first assistant text of the reply at the top; follow the end until that text exists. Short replies still follow to the end. |
 | `restoreOnReopen` | `true` | Also apply the position on Home → Back, reload and a fresh open. Off applies only on a direct switch between sessions. |
 | `persistAcrossReload` | `true` | Save new positions in the app storage so they survive a reload. Shared by all Desktop windows. Off stops new saves; existing positions stay until pruned. |
 | `pruneRetention` | `"30d"` | `7d`, `30d`, `90d`, `180d`, `1y`, `all`, `never`. |
@@ -159,18 +161,25 @@ between sessions always applies it.
 |---|---|---|
 | `follow` | jumps to the new turn | follows the newest content to the end |
 | `keep` | leaves the view where it is | follows only when it was already at the end |
-| `start` | jumps to the new turn | follows until the turn fills the window, then holds the start |
+| `start` | jumps to the new turn | follows until the turn fills the window, then holds the last prompt |
+| `reply-start` | jumps to the new turn | follows until the reply fills the window, then holds the first assistant text |
 
-With `start`, the last prompt cannot sit at the top of the viewport until the
-turn is taller than the window: before that, following the end is the only way to
-show the new content. The keeper stops when the turn can fill the window, at the
-moment the turn's top and the end of the content are the same offset, so the view
-does not jump. It then keeps the prompt below the sticky header while rows
-re-measure. When the session goes idle it waits briefly for the final reply
-layout to settle before releasing, so a reply whose final rows appear at once
-still pins the start. Short replies still end at the bottom. Any wheel, pointer,
-touch or key action in the timeline releases the hold; the app's **Jump to
-latest** button resumes following.
+With `start` or `reply-start`, the anchor cannot sit at the top of the viewport
+until the content below it can fill the window: before that, following the end
+is the only way to show the new content. The keeper stops when the anchor can
+fill the window, at the moment the anchor's top and the end of the content are
+the same offset, so the view does not jump. It then keeps the anchor below the
+sticky header while rows re-measure. `start` anchors the last prompt;
+`reply-start` anchors the first assistant text of the reply, matching the idle
+last-turn placement. Before that text exists, and if the turn never renders a
+text row, `reply-start` follows the end. When the reply text exists but its row
+is not mounted—for example when opening a session mid-stream—the keeper reveals
+the prompt and steps down from the turn start until the first text row mounts.
+When the session goes idle it waits briefly for the final reply layout to settle
+before releasing, so a reply whose final rows appear at once still pins the
+anchor. Short replies still end at the bottom. Any wheel, pointer, touch or key
+action in the timeline releases the hold; the app's **Jump to latest** button
+resumes following.
 
 The plugin does not add a message-navigation command. Manual navigation remains
 with the app. While a session opens, the placement may step through the loaded
@@ -222,7 +231,7 @@ when the app's own behavior is not enough.
 
 Upstream references:
 
-- [anomalyco/opencode#64578](https://github.com/anomalyco/opencode/issues/64578) — asks for a setting to stop the timeline following streamed output. `streamPlacement: "start"` is the plugin's approximation: it follows until the turn fills the window, then holds its start.
+- [anomalyco/opencode#64578](https://github.com/anomalyco/opencode/issues/64578) — asks for a setting to stop the timeline following streamed output. `streamPlacement: "start"` and `"reply-start"` are the plugin's approximations: they follow until the turn or reply fills the window, then hold its start.
 - [anomalyco/opencode#54572](https://github.com/anomalyco/opencode/issues/54572) — asks a session to open at the start of the last message instead of the bottom. This plugin offers the opt-in `bottomPlacement: "last-turn"` and `"last-turn-on-new-output"` approximations.
 - [anomalyco/opencode#55699](https://github.com/anomalyco/opencode/issues/55699) — the main open issue. Reproduces on the whole v2 line, including v2.4.5.
 - [anomalyco/opencode#64615](https://github.com/anomalyco/opencode/pull/64615) — open PR that restores the timeline scroll position after a tab switch.
@@ -277,17 +286,21 @@ shorter than the viewport and the keeper leaves the timeline at the end. A saved
 prompt position is the start of the turn, not a mid-reply position; a saved
 position inside an assistant reply is never replaced by this placement.
 
-With `streamPlacement: "follow"` or `"start"`, the keeper listens for the active
-session's `session.inbox.enqueued` event. When a prompt arrives, it cancels a
-restore in progress, releases the app's follow state with a downward wheel and
-writes the viewport to the end. For `"start"`, it also listens for
-`session.inbox.delivered` to re-arm a queued prompt after a brief idle gap. It
-keeps the end visible while the turn is shorter than the window. Once the turn
-can fill it, the keeper dispatches an upward wheel to detach the app's follow and
-writes the prompt's top below the sticky header. It re-checks each frame and
-corrects row re-measurement until the session goes idle and the final reply
-layout settles, or the reader interacts. It holds a few pixels short of the end
-so a view that is still following does not read the write as an end probe.
+With `streamPlacement: "follow"`, `"start"` or `"reply-start"`, the keeper
+listens for the active session's `session.inbox.enqueued` event. When a prompt
+arrives, it cancels a restore in progress, releases the app's follow state with a
+downward wheel and writes the viewport to the end. For `"start"` and
+`"reply-start"`, it also listens for `session.inbox.delivered` to re-arm a queued
+prompt after a brief idle gap. It keeps the end visible while the anchor is
+shorter than the window. Once the anchor can fill it, the keeper dispatches an
+upward wheel to detach the app's follow and writes the anchor's top below the
+sticky header: the prompt for `"start"`, or the first assistant text row of the
+reply for `"reply-start"`. The reply row is located the same way as the idle
+last-turn placement, and if it is not mounted the keeper reveals the prompt and
+steps down until it appears. It re-checks each frame and corrects row
+re-measurement until the session goes idle and the final reply layout settles,
+or the reader interacts. It holds a few pixels short of the end so a view that
+is still following does not read the write as an end probe.
 
 Saved positions live in a durable app store, keyed by session and shared by all
 Desktop windows. Prune removes old entries by `savedAt`; **Remove all** clears
@@ -309,10 +322,11 @@ position to apply.
   separate anchor for the assistant text, so the keeper locates its row in the
   DOM. It applies when a session opens idle. While a reply is running,
   `streamPlacement` decides; `"start"` holds the last prompt once the turn is
-  taller than the window. **Start of the last turn (new output)** also requires
-  output to have arrived while you were away; otherwise it stays at the end. A
-  saved prompt position is the turn start; a saved position inside an assistant
-  reply restores exactly.
+  taller than the window, and `"reply-start"` holds the first assistant text
+  once the reply is taller, following the end until that text exists.
+  **Start of the last turn (new output)** also requires output to have arrived
+  while you were away; otherwise it stays at the end. A saved prompt position is
+  the turn start; a saved position inside an assistant reply restores exactly.
 - The hold re-checks the viewport every frame while a reply streams. The cost is
   small next to the app's own token rendering, but it is continuous for the
   length of a turn.
@@ -327,9 +341,9 @@ position to apply.
   also whether a session opened mid-reply starts the stream hold.
 - Positions are shared by all Desktop windows. A prune in one window affects
   every window, and the last writer wins for the same session.
-- `streamPlacement: "follow"` and `"start"` jump for a prompt accepted by the
-  active session from any client, including another Desktop window or the TUI. It
-  is not restricted to this window's composer.
+- `streamPlacement: "follow"`, `"start"` and `"reply-start"` jump for a prompt
+  accepted by the active session from any client, including another Desktop
+  window or the TUI. It is not restricted to this window's composer.
 - Reopening a closed tab while another session is routed is a direct switch to
   the app, so it restores regardless of `restoreOnReopen`.
 - A fix upstream makes the plugin unnecessary. Prefer the upstream fix when it
