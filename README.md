@@ -45,8 +45,8 @@ survive reloads and are shared by every Desktop window.
   same way but holds the first assistant text of the reply instead. The app's
   **Jump to latest** button resumes following.
 - **Reopens:** choose whether Home → Back, a reload and a fresh open restore the
-  saved position and start the stream hold, or only a direct switch between
-  sessions does.
+  saved position and start the stream hold when one is selected, or only a direct
+  switch between sessions does.
 - **Persistence:** saved positions survive a reload in the app's durable store.
   All Desktop windows share them.
 - **Prune:** choose how old a saved position may be before the Prune button
@@ -70,7 +70,9 @@ survive reloads and are shared by every Desktop window.
 
 ## Requirements
 
-- **OpenCode 2.4.4 or newer**, Desktop. The GUI plugin API is experimental.
+- **OpenCode 2.4.4 to 2.5.x**, Desktop. The GUI plugin API is experimental.
+  OpenCode 2.6.0 moved Desktop GUI plugins to Psychoscript; compatibility is
+  tracked in [#13](https://github.com/hugobatista/opencode-scroll-keeper/issues/13).
 - **Bun** for development.
 
 ## Install
@@ -125,6 +127,10 @@ its **About** section. When the plugin is disabled, only **General → Enabled**
 
 **Reset settings** restores this table; it does not clear saved positions.
 
+The old **Follow on send** toggle is replaced by **While a reply streams**:
+stored `true` migrates to **Follow the reply** (`follow`) and `false` to **Keep
+my position** (`keep`).
+
 ### Opening a session
 
 `bottomPlacement` only decides what happens when a session opens at the end or
@@ -148,6 +154,11 @@ last-turn modes open at the reply text when the reply is taller. A saved positio
 inside the prompt is the start of the turn and does not block the placement; a
 position inside an assistant reply is restored exactly. **Apply on reopen** gates
 all of the table on Home → Back, reload and a fresh open.
+
+The plugin does not add a message-navigation command. Manual navigation remains
+with the app. While a session opens, the placement may step through the loaded
+turn until the first assistant text row mounts; the view settles at the end if
+it never appears.
 
 ### While a reply streams
 
@@ -180,11 +191,6 @@ before releasing, so a reply whose final rows appear at once still pins the
 anchor. Short replies still end at the bottom. Any wheel, pointer, touch or key
 action in the timeline releases the hold; the app's **Jump to latest** button
 resumes following.
-
-The plugin does not add a message-navigation command. Manual navigation remains
-with the app. While a session opens, the placement may step through the loaded
-turn until the first assistant text row mounts; the view settles at the end if
-it never appears.
 
 ### Debug log
 
@@ -315,6 +321,10 @@ position to apply.
 - Built against the OpenCode **2.4.4** SDK. The base keeper is reported working
   on Desktop **2.5.1**; the DOM selectors are private, so an OpenCode update can
   break the keeper.
+- **OpenCode 2.6.0+ is not supported yet.** Desktop 2.6.0 moved GUI plugins to
+  Psychoscript and removed the legacy GUI plugin runtime. The settings RPC still
+  loads, but the timeline keeper and settings page need a migration; see
+  [#13](https://github.com/hugobatista/opencode-scroll-keeper/issues/13).
 - The saved position must be inside the loaded history. A very old position in a
   paged session can fall back to the end.
 - **Start of the last turn** aligns the first assistant text of the last turn,
