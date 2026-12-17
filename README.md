@@ -70,10 +70,7 @@ survive reloads and are shared by every Desktop window.
 
 ## Requirements
 
-- **OpenCode 2.4.4 to 2.5.x**, Desktop. The GUI plugin API is experimental.
-  OpenCode 2.6.0 moved GUI plugins to Psychoscript and removed the legacy
-  `@opencode/plugin/gui` runtime, so this plugin needs a migration before
-  Desktop 2.6.0 support.
+- **OpenCode 2.4.4 or newer**, Desktop. The GUI plugin API is experimental.
 - **Bun** for development.
 
 ## Install
@@ -315,13 +312,9 @@ position to apply.
 - **Desktop only.** There is no TUI command; the TUI already keeps its own
   per-tab transcript position. This deliberately overrides the plugin skill's
   TUI + Desktop rule for this feature.
-- Built against the OpenCode **2.4.4** SDK and tested against host SDK
-  **2.4.4–2.5.1**. The base keeper is reported working on Desktop **2.5.1**; the
-  DOM selectors are private, so an OpenCode update can break the keeper.
-- **OpenCode 2.6.0+ is not supported yet.** Desktop 2.6.0 replaced Electron and
-  the legacy SolidJS GUI plugin API with Rune and Psychoscript. The server and
-  settings RPC still load, but the timeline keeper and settings page require a
-  GUI plugin migration. CI pins the host toolchain to **2.5.1** until then.
+- Built against the OpenCode **2.4.4** SDK. The base keeper is reported working
+  on Desktop **2.5.1**; the DOM selectors are private, so an OpenCode update can
+  break the keeper.
 - The saved position must be inside the loaded history. A very old position in a
   paged session can fall back to the end.
 - **Start of the last turn** aligns the first assistant text of the last turn,
@@ -394,9 +387,8 @@ bun run check:host
 ```
 
 It warns when the local Bun differs from the OpenCode host release. CI resolves
-the host Bun version and overlays the matching SDK for lint and tests from the
-version pinned in `scripts/host-bun.sh` (currently **OpenCode 2.5.1**, the last
-release with the legacy GUI plugin API).
+the host Bun version from the latest stable OpenCode tag and overlays the
+matching SDK for lint and tests.
 
 CI runs:
 
