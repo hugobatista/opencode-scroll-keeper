@@ -3,7 +3,10 @@ set -euo pipefail
 
 repo="${OPENCODE_REPO:-sst/opencode}"
 
-tag=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+# Newest OpenCode release that still ships the legacy `@opencode/plugin/gui`
+# API this Desktop plugin builds against. OpenCode 2.6.0 moved GUI plugins to
+# Psychoscript; bump this pin once the plugin migrates.
+tag="${OPENCODE_HOST_VERSION:-v2.5.1}"
 [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid tag: $tag" >&2; exit 1; }
 
 pkg=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/$repo/$tag/package.json")

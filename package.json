@@ -25,7 +25,7 @@
     "ux"
   ],
   "engines": {
-    "opencode": ">=2.4.4"
+    "opencode": ">=2.4.4 <2.6.0"
   },
   "publishConfig": {
     "access": "public"
