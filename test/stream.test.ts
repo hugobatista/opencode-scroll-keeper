@@ -4,6 +4,7 @@ import {
   HOLD_END_GUARD,
   holdOffset,
   nextHoldTarget,
+  observeHoldIdle,
   resolveStreamAction,
   streamSettled,
 } from "../src/stream"
@@ -47,14 +48,66 @@ test("holdOffset clamps values outside the range", () => {
   expect(holdOffset(-5, 100)).toBe(0)
 })
 
-test("an idle hold settles only after running or the grace", () => {
-  const base = { idle: true, sawRunning: false, startedAt: 1_000, grace: 2_000 }
+test("a hold that never ran settles after the grace", () => {
+  const base = {
+    idle: true,
+    sawRunning: false,
+    startedAt: 1_000,
+    now: 1_100,
+    grace: 2_000,
+    settle: 300,
+    maxIdle: 1_000,
+  }
 
-  expect(streamSettled({ ...base, idle: false, now: 1_100 })).toBe(false)
-  expect(streamSettled({ ...base, sawRunning: true, now: 1_100 })).toBe(true)
+  expect(streamSettled({ ...base, idle: false })).toBe(false)
   expect(streamSettled({ ...base, now: 2_999 })).toBe(false)
   expect(streamSettled({ ...base, now: 3_000 })).toBe(false)
   expect(streamSettled({ ...base, now: 3_001 })).toBe(true)
+})
+
+test("a running hold settles only after the idle layout is stable", () => {
+  const idleState = { at: 1_000, stableAt: 1_000, height: 100 }
+  const base = {
+    idle: true,
+    sawRunning: true,
+    startedAt: 900,
+    now: 1_100,
+    grace: 2_000,
+    settle: 300,
+    maxIdle: 1_000,
+  }
+
+  expect(streamSettled(base)).toBe(false)
+  expect(streamSettled({ ...base, idleState })).toBe(false)
+  expect(streamSettled({ ...base, idleState, now: 1_299 })).toBe(false)
+  expect(streamSettled({ ...base, idleState, now: 1_300 })).toBe(true)
+  expect(streamSettled({ ...base, idleState: { ...idleState, stableAt: 1_250 }, now: 1_400 })).toBe(false)
+  expect(streamSettled({ ...base, idleState: { ...idleState, stableAt: 1_250 }, now: 1_550 })).toBe(true)
+  expect(streamSettled({ ...base, idleState: { ...idleState, stableAt: 1_500 }, now: 2_000 })).toBe(true)
+  expect(streamSettled({ ...base, idle: false, idleState })).toBe(false)
+})
+
+test("idle observation waits for a stable content height", () => {
+  const first = observeHoldIdle({ state: undefined, idle: true, now: 1_000, height: 100 })
+
+  expect(first).toEqual({ at: 1_000, stableAt: 1_000, height: 100 })
+  expect(observeHoldIdle({ state: first, idle: false, now: 1_100, height: 100 })).toBeUndefined()
+  expect(observeHoldIdle({ state: first, idle: true, now: 1_100, height: 100 })).toEqual({
+    at: 1_000,
+    stableAt: 1_000,
+    height: 100,
+  })
+  expect(observeHoldIdle({ state: first, idle: true, now: 1_200, height: 140 })).toEqual({
+    at: 1_000,
+    stableAt: 1_200,
+    height: 140,
+  })
+  expect(observeHoldIdle({ state: first, idle: true, now: 1_150 })).toEqual({ at: 1_000, stableAt: 1_150 })
+  expect(observeHoldIdle({ state: first, idle: true, now: 2_000, height: 100, reset: true })).toEqual({
+    at: 2_000,
+    stableAt: 2_000,
+    height: 100,
+  })
 })
 
 const targetBase = {

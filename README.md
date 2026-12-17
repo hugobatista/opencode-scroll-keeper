@@ -166,9 +166,11 @@ turn is taller than the window: before that, following the end is the only way t
 show the new content. The keeper stops when the turn can fill the window, at the
 moment the turn's top and the end of the content are the same offset, so the view
 does not jump. It then keeps the prompt below the sticky header while rows
-re-measure. Short replies still end at the bottom. Any wheel, pointer, touch or
-key action in the timeline releases the hold; the app's **Jump to latest** button
-resumes following.
+re-measure. When the session goes idle it waits briefly for the final reply
+layout to settle before releasing, so a reply whose final rows appear at once
+still pins the start. Short replies still end at the bottom. Any wheel, pointer,
+touch or key action in the timeline releases the hold; the app's **Jump to
+latest** button resumes following.
 
 The plugin does not add a message-navigation command. Manual navigation remains
 with the app. While a session opens, the placement may step through the loaded
@@ -283,9 +285,9 @@ writes the viewport to the end. For `"start"`, it also listens for
 keeps the end visible while the turn is shorter than the window. Once the turn
 can fill it, the keeper dispatches an upward wheel to detach the app's follow and
 writes the prompt's top below the sticky header. It re-checks each frame and
-corrects row re-measurement until the session goes idle or the reader interacts.
-It holds a few pixels short of the end so a view that is still following does not
-read the write as an end probe.
+corrects row re-measurement until the session goes idle and the final reply
+layout settles, or the reader interacts. It holds a few pixels short of the end
+so a view that is still following does not read the write as an end probe.
 
 Saved positions live in a durable app store, keyed by session and shared by all
 Desktop windows. Prune removes old entries by `savedAt`; **Remove all** clears

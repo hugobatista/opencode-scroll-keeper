@@ -14,8 +14,10 @@ import { startRevealWait, stepRevealWait, type RevealWait } from "./reveal"
 import {
   holdOffset,
   nextHoldTarget,
+  observeHoldIdle,
   resolveStreamAction,
   streamSettled,
+  type HoldIdle,
 } from "./stream"
 import {
   isLastTurnPlacement,
@@ -35,6 +37,12 @@ const PERSIST_DEBOUNCE_MS = 500
 const HOLD_TARGET_GRACE_MS = 1_000
 /** How long a hold waits for a just-sent prompt to start before treating the session as idle. */
 const HOLD_IDLE_GRACE_MS = 2_000
+/** How long an idle hold waits for a stable reply layout before releasing. */
+const HOLD_IDLE_SETTLE_MS = 300
+/** Upper bound on that wait when the reply layout keeps changing. */
+const HOLD_IDLE_MAX_MS = 1_000
+/** A longer gap between hold frames means the window paused; start a fresh idle wait. */
+const HOLD_FRAME_GAP_MS = 500
 /** How long a hold survives a timeline that is unmounted, so a layout change can bring it back. */
 const HOLD_VIEWPORT_GRACE_MS = 2_000
 /** Frames a hold walks the viewport looking for an unmounted prompt before it stops. */
@@ -147,6 +155,10 @@ type Hold = {
   correctedAt?: number
   /** When the viewport disappeared, so a transient layout change has time to return. */
   viewportGoneAt?: number
+  /** Idle observation used to wait for the final reply layout before releasing. */
+  idle?: HoldIdle
+  /** Last frame time, so a paused window starts a fresh idle observation on return. */
+  lastFrameAt?: number
   /** The last action logged, so a steady hold does not flood the log. */
   logged?: "follow" | "hold"
   frame?: number
@@ -354,16 +366,36 @@ function timelineContentHidden(el: HTMLElement): boolean {
   return content?.style.visibility === "hidden"
 }
 
+/** The timeline content height, excluding the composer inset spacer. */
+function timelineContentHeight(el: HTMLElement): number | undefined {
+  const content = el.querySelector<HTMLElement>("[data-timeline-virtual-content]")
+  return content ? content.offsetHeight : el.scrollHeight
+}
+
 /** The last turn's user message, shared by every row in that turn. */
 function lastMessageID(el: HTMLElement): string | undefined {
   const rows = el.querySelectorAll<HTMLElement>("[data-message-id]")
   return rows.length > 0 ? rows[rows.length - 1]?.dataset.messageId : undefined
 }
 
-/** The sticky header the app subtracts when it scrolls a message into view. */
+/**
+ * The sticky header the app subtracts when it scrolls a message into view.
+ *
+ * In the current Desktop layout the header is an absolute overlay beside the
+ * ScrollView root, outside the scroll viewport. Older layouts keep it inside.
+ */
 function stickyInset(el: HTMLElement): number {
-  const sticky = el.querySelector<HTMLElement>("[data-session-title]")
-  return sticky instanceof HTMLElement ? sticky.offsetHeight : 0
+  const scroll = el.closest<HTMLElement>('[data-slot="session-timeline-scroll"]')
+  const header =
+    el.querySelector<HTMLElement>("[data-session-title]") ??
+    scroll?.querySelector<HTMLElement>("[data-session-title]") ??
+    scroll?.parentElement?.querySelector<HTMLElement>("[data-session-title]") ??
+    undefined
+  if (header && header.offsetHeight > 0) return header.offsetHeight
+  const inset =
+    el.querySelector<HTMLElement>('[data-slot="session-header-inset"]') ??
+    scroll?.querySelector<HTMLElement>('[data-slot="session-header-inset"]')
+  return inset?.offsetHeight ?? 0
 }
 
 function messageElement(id: string): HTMLElement | undefined {
@@ -489,10 +521,16 @@ function start(
 
     const top = el.scrollTop
     const box = el.getBoundingClientRect()
+    const contentTop = box.top + stickyInset(el)
     let row: HTMLElement | undefined
+    let rowTop: number | undefined
     for (const candidate of el.querySelectorAll<HTMLElement>("[data-timeline-key]")) {
-      if (candidate.getBoundingClientRect().bottom > box.top) {
+      const rect = candidate.getBoundingClientRect()
+      // Rows hidden under the sticky header are not the reader's position. Skip
+      // them so a target placed below the header is saved as its own row.
+      if (rect.bottom > contentTop + SCROLL_EPSILON) {
         row = candidate
+        rowTop = rect.top
         break
       }
     }
@@ -502,7 +540,7 @@ function start(
       max,
       atBottom: flags?.held ? false : isAtBottom(top, max),
       rowKey: row?.dataset.timelineKey,
-      delta: row ? row.getBoundingClientRect().top - box.top : undefined,
+      delta: rowTop === undefined ? undefined : rowTop - box.top,
       lastRowKey: lastTimelineRowKey(el),
       savedAt: Date.now(),
     }
@@ -966,49 +1004,80 @@ function start(
 
     const session = options.session()
     if (!session || session.key !== current.key) return cancelHold("session changed")
-    if (!session.idle) current.sawRunning = true
+
+    const now = performance.now()
+    const gap = current.lastFrameAt === undefined ? 0 : now - current.lastFrameAt
+    current.lastFrameAt = now
+    const reset = gap > HOLD_FRAME_GAP_MS
+    if (!session.idle) {
+      current.sawRunning = true
+      current.idle = undefined
+    }
+
+    const isSettled = () =>
+      streamSettled({
+        idle: session.idle,
+        sawRunning: current.sawRunning,
+        startedAt: current.startedAt,
+        now,
+        grace: HOLD_IDLE_GRACE_MS,
+        idleState: current.idle,
+        settle: HOLD_IDLE_SETTLE_MS,
+        maxIdle: HOLD_IDLE_MAX_MS,
+      })
+    const observeUnavailable = () => {
+      if (!session.idle) return
+      current.idle = observeHoldIdle({ state: current.idle, idle: true, now, reset })
+    }
 
     // The inbox event can arrive before the server reports the session running,
-    // so an idle status only ends the hold once it has actually run.
-    const settled = streamSettled({
-      idle: session.idle,
-      sawRunning: current.sawRunning,
-      startedAt: current.startedAt,
-      now: performance.now(),
-      grace: HOLD_IDLE_GRACE_MS,
-    })
-
+    // so an idle status only ends the hold once it has actually run. After a
+    // running turn it waits for the final reply layout to settle first.
     const el = viewport
     if (!el || !el.isConnected) {
+      observeUnavailable()
       // A layout change can unmount the timeline for a moment. Keep the hold
       // through it, but not forever.
-      current.viewportGoneAt ??= performance.now()
-      if (settled) return cancelHold("idle")
-      if (performance.now() - current.viewportGoneAt > HOLD_VIEWPORT_GRACE_MS) return cancelHold("gone")
+      current.viewportGoneAt ??= now
+      if (isSettled()) return cancelHold("idle")
+      if (now - current.viewportGoneAt > HOLD_VIEWPORT_GRACE_MS) return cancelHold("gone")
       scheduleHold(current)
       return
     }
     current.viewportGoneAt = undefined
 
     if (el.clientHeight === 0) {
-      if (settled) return cancelHold("idle")
+      observeUnavailable()
+      if (isSettled()) return cancelHold("idle")
       scheduleHold(current)
       return
     }
 
     const max = el.scrollHeight - el.clientHeight
     if (max < 1) {
-      if (settled) return cancelHold("idle")
+      observeUnavailable()
+      if (isSettled()) return cancelHold("idle")
       scheduleHold(current)
       return
     }
 
     if (timelineContentHidden(el)) {
+      observeUnavailable()
       // A cold mount hides the rows until they are measured. A rect read or a
       // reveal move now would work on estimates.
-      if (settled) return cancelHold("idle")
+      if (isSettled()) return cancelHold("idle")
       scheduleHold(current)
       return
+    }
+
+    if (session.idle) {
+      current.idle = observeHoldIdle({
+        state: current.idle,
+        idle: true,
+        now,
+        height: timelineContentHeight(el),
+        reset,
+      })
     }
 
     // The inbox event gives the prompt id before the session data catches up.
@@ -1042,7 +1111,7 @@ function start(
           max: Math.round(max),
         })
       }
-      if (settled) {
+      if (isSettled()) {
         remember(current.key, el)
         return cancelHold("idle")
       }
@@ -1052,21 +1121,26 @@ function start(
 
     const target = targetId === previousTarget ? mounted : messageElement(targetId)
     if (!target || !el.contains(target)) {
-      if (settled) {
+      if (isSettled()) {
         followEnd(el, current)
         remember(current.key, el)
         return cancelHold("idle")
       }
 
-      if (current.awaiting) {
+      if (current.awaiting || session.idle) {
         // The target belongs to the newest turn and mounts at the end. Do not
-        // walk the viewport up to look for it while the app is still placing it.
+        // walk the viewport up to look for it while the app is still placing it
+        // or after the session went idle for the final layout.
         followEnd(el, current)
         if (current.logged !== "follow") {
           current.logged = "follow"
-          log("hold follow", { key: current.key, target: targetId, reason: "awaiting target" })
+          log("hold follow", {
+            key: current.key,
+            target: targetId,
+            reason: current.awaiting ? "awaiting target" : "idle target",
+          })
         }
-        if (performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS) {
+        if (!session.idle && performance.now() - (current.targetAt ?? 0) > HOLD_TARGET_GRACE_MS) {
           current.awaiting = false
         }
         scheduleHold(current)
@@ -1152,7 +1226,7 @@ function start(
           max: Math.round(max),
         })
       }
-      if (settled) {
+      if (isSettled()) {
         remember(current.key, el)
         return cancelHold("idle")
       }
@@ -1197,7 +1271,7 @@ function start(
       })
     }
 
-    if (settled) {
+    if (isSettled()) {
       remember(current.key, el, { held: true })
       return cancelHold("idle")
     }
@@ -1218,6 +1292,8 @@ function start(
       // moment after enqueue or delivery, so do not end the hold on it.
       active.startedAt = performance.now()
       active.sawRunning = false
+      active.idle = undefined
+      active.lastFrameAt = undefined
       return
     }
 
@@ -1363,6 +1439,7 @@ function start(
       hold.reveal = undefined
       hold.revealTries = 0
       hold.offset = undefined
+      hold.idle = undefined
     }
 
     viewport.addEventListener("scroll", onScroll, { passive: true })

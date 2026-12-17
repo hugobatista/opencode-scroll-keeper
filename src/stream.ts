@@ -6,12 +6,54 @@ export const HOLD_END_GUARD = 4
 
 export type StreamAction = "follow" | "hold"
 
+/** Idle observation for a running hold, used to wait for the final reply layout. */
+export type HoldIdle = {
+  /** The first idle frame, so a continuously changing layout cannot hold forever. */
+  readonly at: number
+  /** The last idle frame where the content height was missing or changed. */
+  readonly stableAt: number
+  /** Content height on the previous idle frame, when the timeline was measurable. */
+  readonly height?: number
+}
+
+/**
+ * Observe one frame of an idle hold.
+ *
+ * `height` is the timeline content height, or undefined while the layout is
+ * unavailable. A changed or unavailable layout restarts `stableAt`, so the hold
+ * waits after the final rows land. `reset` starts a fresh observation after a
+ * paused window returns.
+ */
+export function observeHoldIdle(input: {
+  readonly state: HoldIdle | undefined
+  readonly idle: boolean
+  readonly now: number
+  readonly height?: number
+  readonly reset?: boolean
+}): HoldIdle | undefined {
+  if (!input.idle) return undefined
+
+  const fresh = (): HoldIdle =>
+    input.height === undefined
+      ? { at: input.now, stableAt: input.now }
+      : { at: input.now, stableAt: input.now, height: input.height }
+
+  if (input.reset || !input.state) return fresh()
+  if (input.height === undefined) return { at: input.state.at, stableAt: input.now }
+  if (input.state.height === undefined || input.state.height !== input.height) {
+    return { at: input.state.at, stableAt: input.now, height: input.height }
+  }
+  return { at: input.state.at, stableAt: input.state.stableAt, height: input.height }
+}
+
 /**
  * Whether an idle session should end a hold.
  *
  * An inbox event can arrive before the server reports the session running, so
  * idle alone is not enough: the hold ends after the session was seen running,
- * or after a short grace when it never started.
+ * or after a short grace when it never started. After a running turn it waits
+ * for the reply layout to settle and for a stable content height, bounded by
+ * `maxIdle`, so the final rows can still pin the start before the hold ends.
  */
 export function streamSettled(input: {
   readonly idle: boolean
@@ -19,9 +61,16 @@ export function streamSettled(input: {
   readonly startedAt: number
   readonly now: number
   readonly grace: number
+  readonly idleState?: HoldIdle
+  readonly settle: number
+  readonly maxIdle: number
 }): boolean {
   if (!input.idle) return false
-  return input.sawRunning || input.now - input.startedAt > input.grace
+  if (!input.sawRunning) return input.now - input.startedAt > input.grace
+  const idle = input.idleState
+  if (!idle) return false
+  if (input.now - idle.at >= input.maxIdle) return true
+  return input.now - idle.stableAt >= input.settle
 }
 
 /**
