@@ -66,6 +66,11 @@ with the host.
   A change that depends on the app's internals should explain why the public
   host API is not enough.
 
+## Issue reports
+
+- This plugin is a workaround for [anomalyco/opencode#55699](https://github.com/anomalyco/opencode/issues/55699). If a request belongs in OpenCode itself, say so and consider opening it upstream.
+- For bug reports, include the plugin and OpenCode Desktop versions, the relevant README/known-limitations check, and the session/scroll steps that reproduce the issue.
+
 ## Pre-release checklist
 
 ```sh
