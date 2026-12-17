@@ -263,6 +263,7 @@ For each session the keeper saves:
 - the first visible row's `data-timeline-key` and its delta from the viewport
   top;
 - the last mounted row, to detect content added while away;
+- the content height, so a resized viewport does not look like new output;
 - the time, for pruning.
 
 On return it restores the offset and, when needed, refines it with the row
@@ -284,9 +285,13 @@ first assistant text row of that turn in the DOM. If the text row is not mounted
 yet, it steps down from the start of the turn until it appears. It opens there
 when the session is idle and the reply text is taller than the viewport. With
 `"last-turn-on-new-output"`, it first checks whether the session gained output
-while you were away; a grown scroll range or an assistant row below a saved
-prompt is enough, so it does not jump to the end to read the last row. With no
-new output, it stays at the end. Once the reply text row is found, the keeper
+while you were away; a changed last row, a grown content height or an assistant
+row below a saved prompt is enough, so it does not jump to the end to read the
+last row and a resized window does not invent output. The check runs once after
+the measured content height settles. With no new output, it stays at the end.
+The keeper starts the search from the prompt, and if the virtualizer recycles
+the reply row it is aligning, it returns to the prompt and searches again
+instead of waiting at the end. Once the reply text row is found, the keeper
 aligns it below the sticky header. If it cannot reach the top, the reply is
 shorter than the viewport and the keeper leaves the timeline at the end. A saved
 prompt position is the start of the turn, not a mid-reply position; a saved

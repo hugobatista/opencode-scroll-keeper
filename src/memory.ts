@@ -7,6 +7,7 @@ export const SavedSchema = Schema.Struct({
   rowKey: Schema.optional(Schema.String),
   delta: Schema.optional(Schema.Finite),
   lastRowKey: Schema.optional(Schema.String),
+  contentHeight: Schema.optional(Schema.Finite),
   savedAt: Schema.Finite,
 })
 

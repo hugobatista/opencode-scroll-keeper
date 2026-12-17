@@ -65,6 +65,24 @@ test("an assistant row below a saved prompt is new output", () => {
   expect(hasNewOutput(base, "turn-gap:prompt-2", 100)).toBe(false)
 })
 
+test("new output compares measured content height across viewport resizes", () => {
+  const base = saved(100, 200, true, { lastRowKey: "row-a", contentHeight: 300 })
+
+  // A shorter viewport grows the scroll range without adding output.
+  expect(hasNewOutput(base, "row-a", 250, 300)).toBe(false)
+  // A taller viewport hides the scroll-range growth, but content still grew.
+  expect(hasNewOutput(base, "row-a", 150, 302)).toBe(true)
+  expect(hasNewOutput(base, "row-a", 250, 300.5)).toBe(false)
+  expect(hasNewOutput(base, "row-a", 250, 302)).toBe(true)
+})
+
+test("entries without a saved content height fall back to the scroll range", () => {
+  const base = saved(100, 200, true, { lastRowKey: "row-a" })
+
+  expect(hasNewOutput(base, "row-a", 250)).toBe(true)
+  expect(hasNewOutput(base, "row-a", 150)).toBe(false)
+})
+
 test("prunes entries before the cutoff", () => {
   const map = new Map<string, Saved>([
     ["old", saved(10, 10, false, { savedAt: 100 })],

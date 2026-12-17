@@ -33,6 +33,8 @@ const TICK_MS = 200
 const RESTORE_DEADLINE_MS = 2_000
 const PLACEMENT_DEADLINE_MS = 4_000
 const SHORT_STABLE_FRAMES = 60
+/** Equal-height observations before the new-output check trusts the timeline measurement. */
+const CHECK_STABLE_FRAMES = 2
 const PERSIST_DEBOUNCE_MS = 500
 /** How long a hold trusts a prompt id from the inbox event before falling back to the session data. */
 const HOLD_TARGET_GRACE_MS = 1_000
@@ -108,10 +110,18 @@ type Restore = {
   direction?: "up" | "down"
   /** Searching down from the prompt for the first mounted assistant text row. */
   replySearching?: boolean
+  /** Bring the prompt into view again before searching for a lost reply row. */
+  replyPromptPending?: boolean
   /** The timeline row key of the first assistant text row once found. */
   replyKey?: string
   /** Frames waited at the end for a reply text row that never mounted. */
   replyEndStable?: number
+  /** The last-turn-on-new-output check already decided this placement may run. */
+  outputChecked?: boolean
+  /** Content height observed while the placement waits for rows to settle. */
+  checkHeight?: number
+  /** Frames the content height stayed unchanged before the check decides. */
+  checkStable?: number
   /** Frames the content height stayed stable while the turn was too short to align. */
   shortStable?: number
   /** The content height seen on the previous short-turn frame. */
@@ -551,6 +561,7 @@ function start(
       }
     }
 
+    const contentHeight = timelineContentHeight(el)
     const entry: Saved = {
       top,
       max,
@@ -558,6 +569,7 @@ function start(
       rowKey: row?.dataset.timelineKey,
       delta: rowTop === undefined ? undefined : rowTop - box.top,
       lastRowKey: lastTimelineRowKey(el),
+      contentHeight: contentHeight !== undefined && contentHeight > 0 ? contentHeight : undefined,
       savedAt: Date.now(),
     }
 
@@ -661,7 +673,7 @@ function start(
     }
 
     const entry = saved.get(current.key)
-    if (placement === "last-turn-on-new-output" && entry) {
+    if (placement === "last-turn-on-new-output" && entry && !current.outputChecked) {
       // A cold mount hides the rows until they are measured. Deciding new
       // output from estimated sizes can invent a turn that does not exist.
       if (timelineContentHidden(el)) {
@@ -677,17 +689,34 @@ function start(
         return
       }
 
-      // New rows grow the scroll range as soon as they exist, so the decision
-      // does not need the viewport at the end. The last mounted row is a second
-      // signal only when the view is already there.
+      // Wait for the measured content height to settle before trusting the
+      // decision. A single early estimate can look like output that is not there.
+      const height = timelineContentHeight(el) ?? el.scrollHeight
+      if (current.checkHeight !== height) {
+        current.checkHeight = height
+        current.checkStable = 0
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+      current.checkStable = (current.checkStable ?? 0) + 1
+      if ((current.checkStable ?? 0) < CHECK_STABLE_FRAMES) {
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+
+      // Decide once. Scrolling to the placement changes the viewport and can
+      // remeasure the content, so re-checking would cancel the placement itself.
+      current.outputChecked = true
       const atEnd = isAtBottom(el.scrollTop, max)
       const currentLast = atEnd ? lastTimelineRowKey(el) : undefined
-      const newOutput = hasNewOutput(entry, currentLast, max)
+      const newOutput = hasNewOutput(entry, currentLast, max, height)
       log("placement check", {
         key: current.key,
         atEnd,
         max: Math.round(max),
         savedMax: Math.round(entry.max),
+        height: Math.round(height),
+        savedHeight: entry.contentHeight === undefined ? undefined : Math.round(entry.contentHeight),
         currentLast,
         savedLast: entry.lastRowKey,
         newOutput,
@@ -745,82 +774,90 @@ function start(
     if (current.replyKey) {
       target = replyElementByKey(el, current.replyKey)
       if (!target) {
-        current.frame = requestAnimationFrame(() => runPlacement(current))
-        return
+        // The virtualizer recycled the pinned row while the layout re-measured.
+        // Forget the row and find the turn again from its prompt instead of
+        // waiting forever for a row that may not mount where the view sits.
+        log("placement reply lost", {
+          key: current.key,
+          row: current.replyKey,
+          top: Math.round(el.scrollTop),
+          max: Math.round(max),
+        })
+        current.replyKey = undefined
+        current.replySearching = false
+        current.replyPromptPending = true
+        current.replyEndStable = 0
       }
-    } else {
-      if (!current.replySearching) {
-        const prompt = messageElement(current.target)
-        if (!prompt || !el.contains(prompt)) {
-          if (!current.hashTried) {
-            current.hashTried = true
-            // Move the app's follow state before the hash seek so it cannot pull
-            // the viewport back to the end while the app reveals the target.
-            detachFollow(el, current)
-            current.reveal = startRevealWait(el.scrollTop, performance.now())
-            log("placement reveal", {
-              key: current.key,
-              target: current.target,
-              method: "hash",
-              top: Math.round(el.scrollTop),
-              max: Math.round(max),
-            })
-            revealByHash(current.target)
-          } else if (current.reveal) {
-            const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
-            current.reveal = step.action === "wait" ? step.wait : undefined
-            if (step.action === "wait") {
-              current.frame = requestAnimationFrame(() => runPlacement(current))
-              return
-            }
-            log("placement wait over", {
-              key: current.key,
-              reason: step.reason,
-              frames: step.wait.frames,
-              moved: step.wait.moved,
-              top: Math.round(el.scrollTop),
-            })
-          }
+    }
 
-          if (current.reveal) {
-            // The app is still handling the hash route; let it move the view.
-            current.stable = 0
+    if (!target && (current.replyPromptPending || !current.replySearching)) {
+      const prompt = messageElement(current.target)
+      if (!prompt || !el.contains(prompt)) {
+        if (!current.hashTried) {
+          current.hashTried = true
+          // Move the app's follow state before the hash seek so it cannot pull
+          // the viewport back to the end while the app reveals the target.
+          detachFollow(el, current)
+          current.reveal = startRevealWait(el.scrollTop, performance.now())
+          log("placement reveal", {
+            key: current.key,
+            target: current.target,
+            method: "hash",
+            top: Math.round(el.scrollTop),
+            max: Math.round(max),
+          })
+          revealByHash(current.target)
+        } else if (current.reveal) {
+          const step = stepRevealWait(current.reveal, { now: performance.now(), top: el.scrollTop })
+          current.reveal = step.action === "wait" ? step.wait : undefined
+          if (step.action === "wait") {
             current.frame = requestAnimationFrame(() => runPlacement(current))
             return
           }
+          log("placement wait over", {
+            key: current.key,
+            reason: step.reason,
+            frames: step.wait.frames,
+            moved: step.wait.moved,
+            top: Math.round(el.scrollTop),
+          })
+        }
 
-          detachFollow(el, current)
-          current.direction ??= el.scrollTop <= 1 ? "down" : "up"
-          const before = el.scrollTop
-          writeScrollTop(
-            el,
-            current.direction === "down"
-              ? Math.min(max, before + el.clientHeight)
-              : Math.max(0, before - el.clientHeight),
-          )
-          if (Math.abs(el.scrollTop - before) < 1) {
-            current.direction = current.direction === "down" ? "up" : "down"
-          }
+        if (current.reveal) {
+          // The app is still handling the hash route; let it move the view.
           current.stable = 0
           current.frame = requestAnimationFrame(() => runPlacement(current))
           return
         }
 
-        if (session.hasReplyText) {
-          current.replySearching = true
-          log("placement search", {
-            key: current.key,
-            target: current.target,
-            top: Math.round(el.scrollTop),
-            max: Math.round(max),
-          })
-        } else {
-          target = prompt
+        detachFollow(el, current)
+        current.direction ??= el.scrollTop <= 1 ? "down" : "up"
+        const before = el.scrollTop
+        writeScrollTop(
+          el,
+          current.direction === "down"
+            ? Math.min(max, before + el.clientHeight)
+            : Math.max(0, before - el.clientHeight),
+        )
+        if (Math.abs(el.scrollTop - before) < 1) {
+          current.direction = current.direction === "down" ? "up" : "down"
         }
+        current.stable = 0
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
       }
 
-      if (!target && current.replySearching) {
-        const reply = replyTextElement(el, current.target)
+      if (!session.hasReplyText) {
+        current.replyPromptPending = false
+        target = prompt
+      } else if (!current.replyPromptPending) {
+        // Fast path: the prompt and the first assistant text row are already
+        // mounted near the current viewport, so no reveal walk is needed.
+        const box = el.getBoundingClientRect()
+        const promptRect = prompt.getBoundingClientRect()
+        const promptNear =
+          promptRect.bottom >= box.top - el.clientHeight && promptRect.top <= box.bottom + el.clientHeight
+        const reply = promptNear ? replyTextElement(el, current.target) : undefined
         if (reply) {
           target = reply
           const key = replyRowKey(reply)
@@ -834,25 +871,66 @@ function start(
               max: Math.round(max),
             })
           }
-        } else if (el.scrollTop >= max - SCROLL_EPSILON) {
-          // The reply text row never mounted. Leave the settled end visible.
-          current.replyEndStable = (current.replyEndStable ?? 0) + 1
-          current.stable = 0
-          if ((current.replyEndStable ?? 0) >= STABLE_FRAMES) {
-            remember(current.key, el)
-            return finishRestore("no reply text")
-          }
-          current.frame = requestAnimationFrame(() => runPlacement(current))
-          return
-        } else {
-          current.replyEndStable = 0
-          detachFollow(el, current)
-          const step = Math.max(80, Math.floor(visibleTimelineHeight(el) * 0.6))
-          writeScrollTop(el, Math.min(max, el.scrollTop + step))
-          current.stable = 0
-          current.frame = requestAnimationFrame(() => runPlacement(current))
-          return
         }
+      }
+
+      if (!target && session.hasReplyText && !current.replySearching) {
+        // Start from the turn's prompt like the stream hold, then step down
+        // until the first assistant text row mounts. A recycled reply row
+        // takes this path too, so it is found again from the turn start.
+        current.replyPromptPending = false
+        current.replySearching = true
+        current.replyEndStable = 0
+        log("placement search", {
+          key: current.key,
+          target: current.target,
+          top: Math.round(el.scrollTop),
+          max: Math.round(max),
+        })
+        const inset = stickyInset(el)
+        const box = el.getBoundingClientRect()
+        const promptTop = Math.max(0, prompt.getBoundingClientRect().top - box.top + el.scrollTop - inset)
+        detachFollow(el, current)
+        writeScrollTop(el, clamp(promptTop, 0, max))
+        current.stable = 0
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      }
+    }
+
+    if (!target && current.replySearching) {
+      const reply = replyTextElement(el, current.target)
+      if (reply) {
+        target = reply
+        const key = replyRowKey(reply)
+        if (key) {
+          current.replyKey = key
+          log("placement align", {
+            key: current.key,
+            target: current.target,
+            row: key,
+            top: Math.round(el.scrollTop),
+            max: Math.round(max),
+          })
+        }
+      } else if (el.scrollTop >= max - SCROLL_EPSILON) {
+        // The reply text row never mounted. Leave the settled end visible.
+        current.replyEndStable = (current.replyEndStable ?? 0) + 1
+        current.stable = 0
+        if ((current.replyEndStable ?? 0) >= STABLE_FRAMES) {
+          remember(current.key, el)
+          return finishRestore("no reply text")
+        }
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
+      } else {
+        current.replyEndStable = 0
+        detachFollow(el, current)
+        const step = Math.max(80, Math.floor(visibleTimelineHeight(el) * 0.6))
+        writeScrollTop(el, Math.min(max, el.scrollTop + step))
+        current.stable = 0
+        current.frame = requestAnimationFrame(() => runPlacement(current))
+        return
       }
     }
 

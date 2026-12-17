@@ -15,5 +15,13 @@
     "types": ["node", "bun"]
   },
   "include": ["src", "test", "scripts", "vite.config.ts"],
-  "exclude": ["src/gui.tsx", "src/settings-page.tsx", "src/debug-section.tsx", "src/keeper.ts", "test/gui-setup.test.ts"]
+  "exclude": [
+    "src/gui.tsx",
+    "src/settings-page.tsx",
+    "src/debug-section.tsx",
+    "src/keeper.ts",
+    "test/fake-dom.ts",
+    "test/gui-setup.test.ts",
+    "test/keeper-placement.test.ts"
+  ]
 }

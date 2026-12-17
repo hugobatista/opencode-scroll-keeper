@@ -21,6 +21,8 @@ export type Saved = {
   delta?: number
   /** The last mounted row at save time, used to detect content added while away. */
   lastRowKey?: string
+  /** The timeline content height at save time, independent of the viewport size. */
+  contentHeight?: number
   savedAt: number
 }
 
@@ -51,10 +53,20 @@ export function isAssistantRow(key: string | undefined): boolean {
 }
 
 /** Whether the session gained output while the reader was away. */
-export function hasNewOutput(entry: Saved, lastRowKey: string | undefined, max: number): boolean {
+export function hasNewOutput(
+  entry: Saved,
+  lastRowKey: string | undefined,
+  max: number,
+  contentHeight?: number,
+): boolean {
   if (entry.lastRowKey !== undefined && lastRowKey !== undefined && entry.lastRowKey !== lastRowKey) return true
   // The reader was at the prompt and an assistant reply now exists below it.
   if (isUserRow(entry.rowKey) && isAssistantRow(lastRowKey)) return true
+  // Compare the content itself when both sides measured it, so a resized window
+  // does not invent or hide new output through the scroll range alone.
+  if (entry.contentHeight !== undefined && contentHeight !== undefined) {
+    return contentHeight > entry.contentHeight + SCROLL_EPSILON
+  }
   return max > entry.max + SCROLL_EPSILON
 }
 
