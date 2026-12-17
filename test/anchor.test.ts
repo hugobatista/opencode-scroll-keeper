@@ -58,6 +58,13 @@ test("an unknown last row is not treated as new output", () => {
   expect(hasNewOutput(base, undefined, 202)).toBe(true)
 })
 
+test("an assistant row below a saved prompt is new output", () => {
+  const base = saved(40, 100, false, { rowKey: "user-message:prompt-1" })
+
+  expect(hasNewOutput(base, "assistant-part:part:part:msg-1:msg-1:text:0", 100)).toBe(true)
+  expect(hasNewOutput(base, "turn-gap:prompt-2", 100)).toBe(false)
+})
+
 test("prunes entries before the cutoff", () => {
   const map = new Map<string, Saved>([
     ["old", saved(10, 10, false, { savedAt: 100 })],

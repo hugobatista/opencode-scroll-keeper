@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { createScrollKeeper } from "./keeper"
 import { ScrollMemorySchema } from "./memory"
 import { createSettingsSync } from "./settings-client"
-import { sanitizeSettings } from "./settings"
+import { holdsStreamPlacement, sanitizeSettings } from "./settings"
 import { createDebugClient } from "./debug-client"
 import { PluginSettingsPage } from "./settings-page"
 
@@ -55,7 +55,7 @@ export default Plugin.define({
       enabled: () => settings().enabled,
       debug: () => settings().debug,
       bottomPlacement: () => settings().bottomPlacement,
-      followOnSend: () => settings().followOnSend,
+      streamPlacement: () => settings().streamPlacement,
       restoreOnReopen: () => settings().restoreOnReopen,
       persistAcrossReload: () => settings().persistAcrossReload,
       pruneRetention: () => settings().pruneRetention,
@@ -63,12 +63,21 @@ export default Plugin.define({
         const current = ctx.sessions.current()
         if (!current) return undefined
         const messages = current.server.data.session.message.list(current.id)
-        const lastUser = messages.findLast((message) => message.type === "user")
+        const lastUserIndex = messages.findLastIndex((message) => message.type === "user")
+        const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined
+        const hasReplyText =
+          lastUserIndex >= 0 &&
+          messages.slice(lastUserIndex + 1).some(
+            (message) =>
+              message.type === "assistant" &&
+              message.content.some((part) => part.type === "text" && part.text.trim().length > 0),
+          )
         return {
           key: current.key,
           visit: current.visit,
           idle: current.server.data.session.status(current.id) === "idle",
           lastUserMessageID: lastUser?.id,
+          hasReplyText,
         }
       },
       memory: {
@@ -95,17 +104,27 @@ export default Plugin.define({
     // A prompt accepted by the active session's server is the one signal that covers Enter, the send
     // button, the touch bar and queued follow-ups without reading the composer's private DOM.
     createEffect(() => {
-      if (!settings().enabled || !settings().followOnSend) return
+      if (!settings().enabled || settings().streamPlacement === "keep") return
 
       const current = ctx.sessions.current()
       if (!current) return
 
       try {
-        const stop = current.server.data.on("session.inbox.enqueued", (event) => {
+        const stopEnqueued = current.server.data.on("session.inbox.enqueued", (event) => {
           if (event.data.sessionID !== current.id) return
-          keeper.promptSent(current.key)
+          if (event.data.item.type !== "user") return
+          keeper.promptSent(current.key, event.data.inboxID)
         })
-        onCleanup(stop)
+        onCleanup(stopEnqueued)
+
+        const stopDelivered =
+          holdsStreamPlacement(settings().streamPlacement)
+            ? current.server.data.on("session.inbox.delivered", (event) => {
+                if (event.data.sessionID !== current.id) return
+                keeper.promptDelivered(current.key, event.data.inboxID)
+              })
+            : undefined
+        if (stopDelivered) onCleanup(stopDelivered)
       } catch (cause) {
         debug.error("prompt subscription failed", cause)
       }

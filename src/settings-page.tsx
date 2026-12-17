@@ -5,6 +5,7 @@ import { DebugSection } from "./debug-section"
 import {
   BOTTOM_PLACEMENT_OPTIONS,
   RETENTION_OPTIONS,
+  STREAM_PLACEMENT_OPTIONS,
   type PluginSettings,
   type Retention,
 } from "./settings"
@@ -69,7 +70,7 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
   return (
     <ui.SettingsLayout
       title="Scroll Keeper"
-      description="Keep the Desktop timeline position when you switch sessions, and choose what happens when a session opens at the end. Settings are stored on the server and shared by the Desktop. Changes apply live."
+      description="Keep the Desktop timeline position when you switch sessions, and choose what happens when a session opens at the end or while a reply streams. Settings are stored on the server and shared by the Desktop. Changes apply live."
     >
       <Show when={props.error()}>
         {(message) => (
@@ -103,8 +104,8 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
             description={
               <div>
                 <div>
-                  Where to land when a session opens at the end or has no saved position. Mid-reply positions are always
-                  restored exactly.
+                  Where to land when a session opens at the end or has no saved position. A position inside an
+                  assistant reply is always restored exactly; a position inside the prompt is the start of the turn.
                 </div>
                 <div style={{ "margin-top": "6px" }}>
                   <div>
@@ -115,15 +116,16 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
                     open at the end.
                   </div>
                   <div>
-                    <strong>Start of the last turn (always)</strong> — align the last prompt whenever the turn is taller
-                    than the window, even when nothing new arrived; shorter turns open at the end.
+                    <strong>Start of the last turn (always)</strong> — align the first assistant text of the last turn
+                    whenever the reply is taller than the window, even when nothing new arrived; shorter replies open
+                    at the end. Falls back to the last prompt before the reply text exists.
                   </div>
                   <div>
-                    <strong>Start of the last turn (new output)</strong> — align the last prompt after new output
-                    arrived while you were away; with no new output, open at the end. A session with no saved position
-                    still opens at the last prompt when the turn is taller.
+                    <strong>Start of the last turn (new output)</strong> — align the first assistant text of the last
+                    turn after new output arrived while you were away; with no new output, open at the end. A session
+                    with no saved position still opens at the reply text when the reply is taller.
                   </div>
-                  <div>While a reply is running, both last-turn placements follow the newest content.</div>
+                  <div>While a reply is running, <strong>While a reply streams</strong> below decides what happens.</div>
                 </div>
               </div>
             }
@@ -138,21 +140,51 @@ export function PluginSettingsPage(props: PluginSettingsPageProps) {
             </div>
           </ui.SettingsRow>
           <ui.SettingsRow
-            id="scroll-keeper-follow-on-send"
-            title="Follow on send"
-            description="When you send a prompt while scrolled up, jump to the newest content and follow the reply. This takes precedence over “When at the bottom” at send time."
+            id="scroll-keeper-stream-placement"
+            title="While a reply streams"
+            description={
+              <div>
+                <div>
+                  What sending a prompt does while its reply streams. It also applies when a session opens while a
+                  reply is running; a mid-reply position is still restored exactly. With either <strong>Keep the
+                  start in view</strong> mode, short replies still follow to the end.
+                </div>
+                <div style={{ "margin-top": "6px" }}>
+                  <div>
+                    <strong>Follow the reply</strong> — jump to the new turn and follow the whole reply.
+                  </div>
+                  <div>
+                    <strong>Keep my position</strong> — leave the view where it is; follow only when it was already at
+                    the end.
+                  </div>
+                  <div>
+                    <strong>Keep the start in view</strong> — jump to the new turn, follow until it fills the window,
+                    then hold the start of the last turn (the prompt). The app's <strong>Jump to latest</strong>{" "}
+                    button resumes following.
+                  </div>
+                  <div>
+                    <strong>Keep the reply start in view</strong> — jump to the new turn, follow until it fills the
+                    window, then hold the first assistant text of the reply instead of the prompt. Before that text
+                    exists, keep following the end. The app's <strong>Jump to latest</strong> button resumes
+                    following.
+                  </div>
+                </div>
+              </div>
+            }
           >
-            <ui.Switch
-              label="Follow on send"
-              hideLabel
-              checked={props.settings().followOnSend}
-              onChange={(followOnSend) => props.save({ ...props.settings(), followOnSend })}
-            />
+            <div class="scroll-keeper-placement">
+              <ui.Select
+                options={STREAM_PLACEMENT_OPTIONS}
+                value={props.settings().streamPlacement}
+                onChange={(streamPlacement) => props.save({ ...props.settings(), streamPlacement })}
+                label="While a reply streams"
+              />
+            </div>
           </ui.SettingsRow>
           <ui.SettingsRow
             id="scroll-keeper-restore-on-reopen"
             title="Apply on reopen"
-            description="Also apply the position on Home → Back, reload and a fresh open. Off applies only when switching directly between sessions."
+            description="Also apply the position on Home → Back, reload and a fresh open, including the stream hold. Off applies only when switching directly between sessions."
           >
             <ui.Switch
               label="Apply on reopen"
