@@ -121,8 +121,11 @@ function harness(options = {}) {
     ActiveMessage: () => activeMessage,
     ScrollToMessage: (sessionId, messageId) => {
       scrolls.push({ sessionId, messageId })
-      activeMessage = messageId
-      activeMessageChanged.emit(messageId)
+      const next = options.activeAfterScroll ? options.activeAfterScroll(messageId) : messageId
+      if (next !== undefined) {
+        activeMessage = next
+        activeMessageChanged.emit(next)
+      }
       return true
     },
     Changed: timelineChanged,
@@ -388,6 +391,35 @@ test("a hold ends when turns disappear after the session goes idle", () => {
   advance(1500)
   expect(h.logs.some((entry) => entry.event === "hold ended" && entry.data?.reason === "no turns")).toBe(true)
   expect(h.scrolls).toEqual([])
+})
+
+test("reply-start hold tolerates the visible prompt above the assistant row", () => {
+  const h = harness({
+    sessionId: "s1",
+    stream: "reply-start",
+    activeAfterScroll: () => "u1",
+  })
+  h.setTurns("s1", [turn("u1", "user", "first"), turn("a1", "assistant", "old")])
+  h.start()
+  advance(50)
+
+  h.session().busy = true
+  h.emitInbox("session.inbox.enqueued", { sessionID: "s1", inboxID: "u2", item: { type: "user", delivery: "steer" } })
+  h.setTurns("s1", [
+    turn("u1", "user", "first"),
+    turn("a1", "assistant", "old"),
+    turn("u2", "user", "second"),
+    turn("a2", "assistant", "new reply"),
+  ])
+  h.signals.timelineChanged.emit()
+  advance(600)
+  expect(h.scrolls.some((item) => item.messageId === "a2")).toBe(true)
+  expect(h.logs.some((entry) => entry.event === "hold released" && entry.data?.reason === "user")).toBe(false)
+
+  // A real scroll changes the visible anchor away from the captured baseline.
+  h.setActiveMessage("msg-old")
+  advance(120)
+  expect(h.logs.some((entry) => entry.event === "hold released" && entry.data?.reason === "user")).toBe(true)
 })
 
 test("queued prompts wait for delivery and route changes cancel a hold", () => {
