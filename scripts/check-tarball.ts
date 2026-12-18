@@ -2,9 +2,9 @@
  * Package tarball smoke check.
  *
  * Runs `npm pack --dry-run --json` and verifies that the files npm would
- * publish include every `files` entry and every `exports` target from
- * package.json. This catches a manifest that points at files the tarball
- * does not contain.
+ * publish include every `files` entry, every `exports` target and the GUI
+ * manifest folder from package.json. This catches a manifest that points at
+ * files the tarball does not contain.
  */
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
@@ -59,6 +59,22 @@ for (const [name, entry] of Object.entries(pkg.exports ?? {})) {
     }
   }
 }
+
+for (const file of [
+  "gui/plugin.toml",
+  "gui/init.tsx",
+  "gui/tsconfig.json",
+  "gui/lib/settings.ts",
+  "gui/lib/contracts.ts",
+  "gui/lib/policy.ts",
+  "gui/locales/en.json",
+  "dist/index.js",
+  "dist/server.js",
+  "dist/rpc.js",
+]) {
+  if (!published.has(file)) fail(`missing from tarball: ${file}`)
+}
+if (published.has("dist/gui-experimental.cjs")) fail("legacy GUI bundle must not be in the tarball")
 
 console.log(
   `check:tarball ok · ${published.size} files · ${Object.keys(pkg.exports ?? {}).length} exports`,

@@ -72,13 +72,22 @@ jobs:
     - name: Display structure of build files
       id: display_build_files
       run: |
-        ls -R dist/
+        ls -R dist/ gui/
 
-    - name: Archive all artifacts in dist/
+    - name: Pack release archive
+      env:
+        VERSION: ${{ steps.get_version.outputs.version }}
+      run: |
+        tar -czf "opencode-scroll-keeper-v${VERSION}.tar.gz" dist gui README.md LICENSE
+
+    - name: Archive all artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: dist-v${{ steps.get_version.outputs.version }}
-        path: dist/
+        path: |
+          dist/
+          gui/
+          opencode-scroll-keeper-v${{ steps.get_version.outputs.version }}.tar.gz
         if-no-files-found: error
 
     - name: Create release branch
@@ -97,4 +106,4 @@ jobs:
           --title "v$VERSION" \
           --generate-notes \
           --draft \
-          dist/*
+          dist/* "opencode-scroll-keeper-v${VERSION}.tar.gz"
