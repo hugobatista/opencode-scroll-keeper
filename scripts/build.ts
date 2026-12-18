@@ -1,7 +1,7 @@
-// Build the server and RPC entries with Bun, emit declarations, build the
-// Desktop GUI with Vite, then swap the complete staging directory into `dist`.
-// The running plugin service watches `dist`; replacing it in place would make
-// it observe missing entrypoints for the whole build.
+// Build the server and RPC entries with Bun, emit declarations, then swap the
+// complete staging directory into `dist`. The running plugin service watches
+// `dist`; replacing it in place would make it observe missing entrypoints for
+// the whole build.
 import { existsSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
@@ -23,7 +23,8 @@ const result = await Bun.build({
   target: "bun",
   format: "esm",
   sourcemap: "external",
-  // Host-provided modules stay external. The Desktop bundle is built by Vite.
+  // Host-provided modules stay external. The Desktop GUI is zero-build source
+  // under gui/ and is loaded directly by the host from gui/plugin.toml.
   external: ["@opencode/plugin", "@opencode/plugin/rpc"],
 })
 
@@ -47,24 +48,16 @@ if (declarations.exitCode !== 0) {
   process.exit(1)
 }
 
+// The shared pure kernel lives under gui/lib so the Desktop GUI can import it.
+// Emit nested declarations for that tree while preserving the public dist/
+// declaration entry paths.
+await Bun.write(join(staging, "index.d.ts"), 'export { default } from "./src/index.js"\n')
+await Bun.write(join(staging, "rpc.d.ts"), 'export * from "./src/rpc.js"\n')
+
 // A running plugin service can keep watching the old `dist/server.js` entrypoint
 // from before the package exports moved to `dist/index.js`. Keep a shim so a
 // reload of an already running app does not observe a missing entrypoint.
 await Bun.write(join(staging, "server.js"), 'export { default } from "./index.js"\n')
-
-// Vite reads vite.config.ts, compiles the Solid JSX and writes the single
-// gui-experimental.cjs bundle into staging. The preset keeps host modules
-// external and does not empty the directory, so the Bun outputs survive.
-const vite = join(root, "node_modules", "vite", "bin", "vite.js")
-const gui = Bun.spawnSync([process.execPath, vite, "build"], {
-  cwd: root,
-  stdio: ["ignore", "inherit", "inherit"],
-  env: { ...process.env, OPENCODE_SCROLL_KEEPER_DIST: staging },
-})
-if (gui.exitCode !== 0) {
-  console.error("vite build failed")
-  process.exit(1)
-}
 
 // Swap the complete staging directory in one rename. The old tree is moved
 // aside first, then restored if the final rename fails, so a failed build
@@ -80,4 +73,4 @@ try {
 }
 rmSync(previous, { recursive: true, force: true })
 
-console.log("built dist/index.js, dist/rpc.js, dist/gui-experimental.cjs and declarations")
+console.log("built dist/index.js, dist/rpc.js, declarations and dist/server.js")

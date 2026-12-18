@@ -1,7 +1,7 @@
 {
   "name": "opencode-scroll-keeper",
-  "version": "0.3.1",
-  "description": "OpenCode Desktop plugin with persistent, configurable timeline memory.",
+  "version": "0.4.0",
+  "description": "OpenCode Desktop plugin that opens sessions at the last turn and holds the start of a streaming reply.",
   "type": "module",
   "license": "MIT",
   "author": {
@@ -25,13 +25,14 @@
     "ux"
   ],
   "engines": {
-    "opencode": ">=2.4.4"
+    "opencode": ">=2.6.0"
   },
   "publishConfig": {
     "access": "public"
   },
   "files": [
     "dist",
+    "gui",
     "README.md",
     "LICENSE"
   ],
@@ -46,14 +47,11 @@
       "import": "./dist/rpc.js",
       "default": "./dist/rpc.js"
     },
-    "./gui-experimental": "./dist/gui-experimental.cjs"
-  },
-  "overrides": {
-    "cross-spawn": "7.1.1"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.gui.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p gui/tsconfig.json --noEmit",
     "check:host": "bash scripts/check-host.sh",
     "check:package": "bun run scripts/check-package.ts",
     "check:tarball": "bun run scripts/check-tarball.ts",
@@ -61,18 +59,12 @@
     "prepublishOnly": "bun run typecheck && bun run build && bun test && bun run check:package && bun run check:tarball"
   },
   "peerDependencies": {
-    "@opencode/plugin": ">=2.4.4",
-    "effect": ">=4.1.0",
-    "solid-js": ">=1.9.12"
+    "@opencode/plugin": ">=2.6.0"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.4",
+    "@opencode/plugin": "2.6.3",
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",
-    "effect": "4.1.0",
-    "solid-js": "1.9.20",
-    "typescript": "^7.0.0",
-    "vite": "^8.4.0",
-    "vite-plugin-solid": "^2.11.17"
+    "typescript": "^7.0.0"
   }
 }

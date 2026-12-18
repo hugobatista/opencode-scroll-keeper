@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import en from "../gui/locales/en.json"
 import {
   BOTTOM_PLACEMENTS,
   BOTTOM_PLACEMENT_OPTIONS,
@@ -7,15 +8,22 @@ import {
   STREAM_PLACEMENT_OPTIONS,
   holdsStreamPlacement,
   isLastTurnPlacement,
+  readSettingsEnvelope,
+  sameSettings,
   sanitizeSettings,
   settingsFromEnvelope,
-} from "../src/settings"
+} from "../gui/lib/settings"
 
 test("falls back to defaults", () => {
   expect(sanitizeSettings(undefined)).toEqual(DEFAULT_SETTINGS)
 })
 
-test("keeps valid values and drops unknown fields", () => {
+test("defaults to native placement in both directions", () => {
+  expect(DEFAULT_SETTINGS.bottomPlacement).toBe("native")
+  expect(DEFAULT_SETTINGS.streamPlacement).toBe("native")
+})
+
+test("keeps valid values and drops removed fields", () => {
   expect(
     sanitizeSettings({
       enabled: false,
@@ -31,28 +39,14 @@ test("keeps valid values and drops unknown fields", () => {
     enabled: false,
     bottomPlacement: "last-turn",
     streamPlacement: "start",
-    restoreOnReopen: false,
-    persistAcrossReload: false,
-    pruneRetention: "90d",
     debug: true,
   })
 })
 
-test("defaults to keeping the position while a reply streams", () => {
-  expect(DEFAULT_SETTINGS.streamPlacement).toBe("keep")
-})
-
-test("defaults to keeping the position", () => {
-  expect(DEFAULT_SETTINGS.bottomPlacement).toBe("keep")
-})
-
-test("accepts every bottom placement", () => {
+test("accepts every bottom and stream placement", () => {
   for (const placement of BOTTOM_PLACEMENTS) {
     expect(sanitizeSettings({ bottomPlacement: placement }).bottomPlacement).toBe(placement)
   }
-})
-
-test("accepts every stream placement", () => {
   for (const placement of STREAM_PLACEMENTS) {
     expect(sanitizeSettings({ streamPlacement: placement }).streamPlacement).toBe(placement)
   }
@@ -63,58 +57,58 @@ test("every placement has an option, in order", () => {
   expect(STREAM_PLACEMENT_OPTIONS.map((option) => option.value)).toEqual([...STREAM_PLACEMENTS])
 })
 
-test("recognizes both last-turn placements", () => {
+test("every placement option has label and explanation copy", () => {
+  const catalog: Record<string, string> = en
+  for (const option of [...BOTTOM_PLACEMENT_OPTIONS, ...STREAM_PLACEMENT_OPTIONS]) {
+    expect(option.labelKey.length).toBeGreaterThan(0)
+    expect(option.descriptionKey.length).toBeGreaterThan(0)
+    expect(Object.hasOwn(catalog, option.labelKey)).toBe(true)
+    expect(Object.hasOwn(catalog, option.descriptionKey)).toBe(true)
+    expect(catalog[option.labelKey]?.length).toBeGreaterThan(0)
+    expect(catalog[option.descriptionKey]?.length).toBeGreaterThan(0)
+  }
+  expect(catalog["settings.bottom.rowTitle"]).toBeTruthy()
+  expect(catalog["settings.stream.rowTitle"]).toBeTruthy()
+  expect(catalog["settings.stream.hint"]).toBeTruthy()
+})
+
+test("recognizes last-turn and hold placements", () => {
   expect(isLastTurnPlacement("last-turn")).toBe(true)
   expect(isLastTurnPlacement("last-turn-on-new-output")).toBe(true)
-  expect(isLastTurnPlacement("keep")).toBe(false)
-})
-
-test("recognizes both stream hold placements", () => {
+  expect(isLastTurnPlacement("native")).toBe(false)
   expect(holdsStreamPlacement("start")).toBe(true)
   expect(holdsStreamPlacement("reply-start")).toBe(true)
-  expect(holdsStreamPlacement("follow")).toBe(false)
-  expect(holdsStreamPlacement("keep")).toBe(false)
+  expect(holdsStreamPlacement("native")).toBe(false)
 })
 
-test("offers a separate label for keeping the reply start in view", () => {
-  expect(STREAM_PLACEMENT_OPTIONS.find((option) => option.value === "reply-start")?.label).toBe(
-    "Keep the reply start in view",
+test("migrates old end placement values to native", () => {
+  expect(sanitizeSettings({ bottomPlacement: "follow" }).bottomPlacement).toBe("native")
+  expect(sanitizeSettings({ bottomPlacement: "keep" }).bottomPlacement).toBe("native")
+  expect(sanitizeSettings({ bottomPlacement: "last-turn" }).bottomPlacement).toBe("last-turn")
+  expect(sanitizeSettings({ bottomPlacement: "last-turn-on-new-output" }).bottomPlacement).toBe(
+    "last-turn-on-new-output",
   )
 })
 
-test("falls back for an unknown bottom placement", () => {
+test("migrates old stream placement values to native but keeps hold modes", () => {
+  expect(sanitizeSettings({ streamPlacement: "follow" }).streamPlacement).toBe("native")
+  expect(sanitizeSettings({ streamPlacement: "keep" }).streamPlacement).toBe("native")
+  expect(sanitizeSettings({ streamPlacement: "start" }).streamPlacement).toBe("start")
+  expect(sanitizeSettings({ streamPlacement: "reply-start" }).streamPlacement).toBe("reply-start")
+})
+
+test("drops the oldest migration fields", () => {
+  expect(sanitizeSettings({ preserveOnNewOutput: true }).bottomPlacement).toBe("native")
+  expect(sanitizeSettings({ followOnSend: true }).streamPlacement).toBe("native")
+  expect(sanitizeSettings({ bottomPlacement: "last-turn", preserveOnNewOutput: true }).bottomPlacement).toBe(
+    "last-turn",
+  )
+  expect(sanitizeSettings({ streamPlacement: "start", followOnSend: false }).streamPlacement).toBe("start")
+})
+
+test("falls back for unknown values", () => {
   expect(sanitizeSettings({ bottomPlacement: "bottom" }).bottomPlacement).toBe(DEFAULT_SETTINGS.bottomPlacement)
-})
-
-test("falls back for an unknown stream placement", () => {
   expect(sanitizeSettings({ streamPlacement: "bottom" }).streamPlacement).toBe(DEFAULT_SETTINGS.streamPlacement)
-})
-
-test("migrates the old preserve on new output setting", () => {
-  expect(sanitizeSettings({ preserveOnNewOutput: true }).bottomPlacement).toBe("keep")
-  expect(sanitizeSettings({ preserveOnNewOutput: false }).bottomPlacement).toBe("follow")
-})
-
-test("migrates the old follow on send setting", () => {
-  expect(sanitizeSettings({ followOnSend: true }).streamPlacement).toBe("follow")
-  expect(sanitizeSettings({ followOnSend: false }).streamPlacement).toBe("keep")
-  expect(sanitizeSettings({ followOnSend: "yes" }).streamPlacement).toBe(DEFAULT_SETTINGS.streamPlacement)
-  expect(sanitizeSettings({ streamPlacement: "bottom", followOnSend: true }).streamPlacement).toBe("follow")
-})
-
-test("prefers the new settings over the old ones", () => {
-  expect(
-    sanitizeSettings({ preserveOnNewOutput: true, bottomPlacement: "last-turn" }).bottomPlacement,
-  ).toBe("last-turn")
-  expect(
-    sanitizeSettings({ preserveOnNewOutput: false, bottomPlacement: "keep" }).bottomPlacement,
-  ).toBe("keep")
-  expect(sanitizeSettings({ followOnSend: true, streamPlacement: "start" }).streamPlacement).toBe("start")
-  expect(sanitizeSettings({ followOnSend: false, streamPlacement: "follow" }).streamPlacement).toBe("follow")
-})
-
-test("falls back for an unknown retention", () => {
-  expect(sanitizeSettings({ pruneRetention: "2d" }).pruneRetention).toBe(DEFAULT_SETTINGS.pruneRetention)
 })
 
 test("reads the RPC envelope", () => {
@@ -122,38 +116,65 @@ test("reads the RPC envelope", () => {
     settingsFromEnvelope({
       settings: {
         enabled: true,
-        bottomPlacement: "follow",
-        streamPlacement: "follow",
-        restoreOnReopen: true,
-        persistAcrossReload: true,
-        pruneRetention: "1y",
+        bottomPlacement: "last-turn",
+        streamPlacement: "reply-start",
         debug: true,
       },
     }),
   ).toEqual({
     enabled: true,
-    bottomPlacement: "follow",
-    streamPlacement: "follow",
-    restoreOnReopen: true,
-    persistAcrossReload: true,
-    pruneRetention: "1y",
+    bottomPlacement: "last-turn",
+    streamPlacement: "reply-start",
     debug: true,
   })
 })
 
-test("migrates the old settings from an RPC envelope", () => {
+test("reads a nested event envelope defensively", () => {
+  expect(
+    settingsFromEnvelope({
+      data: { settings: { enabled: false, bottomPlacement: "last-turn", debug: true } },
+    }),
+  ).toEqual({
+    enabled: false,
+    bottomPlacement: "last-turn",
+    streamPlacement: "native",
+    debug: true,
+  })
+})
+
+test("rejects malformed event envelopes without inventing defaults", () => {
+  expect(readSettingsEnvelope({})).toBeUndefined()
+  expect(readSettingsEnvelope({ settings: null })).toBeUndefined()
+  expect(readSettingsEnvelope({ data: { settings: [] } })).toBeUndefined()
+  expect(readSettingsEnvelope({ settings: { enabled: false, bottomPlacement: "last-turn" } })).toEqual({
+    enabled: false,
+    bottomPlacement: "last-turn",
+    streamPlacement: "native",
+    debug: false,
+  })
+})
+
+test("migrates old settings found in storage", () => {
   const settings = settingsFromEnvelope({
     settings: {
       enabled: true,
-      preserveOnNewOutput: false,
-      followOnSend: true,
+      bottomPlacement: "keep",
+      streamPlacement: "follow",
       restoreOnReopen: true,
       persistAcrossReload: true,
       pruneRetention: "30d",
       debug: false,
     },
   })
+  expect(settings).toEqual({
+    enabled: true,
+    bottomPlacement: "native",
+    streamPlacement: "native",
+    debug: false,
+  })
+})
 
-  expect(settings.bottomPlacement).toBe("follow")
-  expect(settings.streamPlacement).toBe("follow")
+test("compares normalized settings", () => {
+  expect(sameSettings(DEFAULT_SETTINGS, sanitizeSettings(undefined))).toBe(true)
+  expect(sameSettings(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, debug: true })).toBe(false)
 })
