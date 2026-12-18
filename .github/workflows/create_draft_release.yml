@@ -102,8 +102,10 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ steps.get_version.outputs.version }}
       run: |
+        shopt -s nullglob
+        assets=(dist/*.*)
         gh release create "v$VERSION" \
           --title "v$VERSION" \
           --generate-notes \
           --draft \
-          dist/* "opencode-scroll-keeper-v${VERSION}.tar.gz"
+          "${assets[@]}" "opencode-scroll-keeper-v${VERSION}.tar.gz"
