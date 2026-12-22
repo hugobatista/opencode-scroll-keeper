@@ -1,3 +1,4 @@
+import { errorMessage } from "./lib/errors"
 import {
   DEBUG_RPC_ID,
   SETTINGS_RPC_ID,
@@ -42,8 +43,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function text(cause: unknown): string {
-  if (cause instanceof Error) return cause.message
-  return String(cause)
+  return errorMessage(cause)
 }
 
 function safeDetails(details: DebugDetails | undefined): string | undefined {

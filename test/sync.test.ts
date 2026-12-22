@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { expect, test } from "bun:test"
+import { errorMessage } from "../gui/lib/errors"
 import { createSettingsSync } from "../gui/sync"
 import { DEFAULT_SETTINGS, sanitizeSettings } from "../gui/lib/settings"
 
@@ -305,4 +306,17 @@ test("server change resets stale state and ignores old server responses", async 
   stale.resolve({ ok: true, status: 200, json: { output: { settings: DEFAULT_SETTINGS } } })
   await settle()
   expect(h.lastChange()?.debug).toBe(true)
+})
+
+test("plain object RPC rejections surface their message", async () => {
+  expect(errorMessage(new Error("real error"))).toBe("real error")
+  expect(errorMessage({ type: "rpc", message: "object error" })).toBe("object error")
+  expect(errorMessage("plain")).toBe("plain")
+
+  const h = harness()
+  h.state.getOverride = () => Promise.reject({ type: "rpc", message: "settings unavailable" })
+  h.sync.connect()
+  await settle()
+  expect(h.errors).toContain("settings unavailable")
+  expect(h.errors.some((message) => String(message).includes("[object Object]"))).toBe(false)
 })

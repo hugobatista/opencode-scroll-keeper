@@ -7,7 +7,7 @@ import { createSettingsSync } from "./sync"
 
 const PLUGIN_NAME = "Scroll Keeper"
 
-export default plugin.defineWindow((ctx) => {
+module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const Servers = ctx.GetService("Servers")
   const Sessions = ctx.GetService("Sessions")

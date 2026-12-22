@@ -1,3 +1,4 @@
+import { errorMessage } from "./lib/errors"
 import { SETTINGS_UPDATED_EVENT } from "./lib/contracts"
 import {
   readSettingsEnvelope,
@@ -43,8 +44,7 @@ export type SettingsSyncOptions = {
 }
 
 function settingsError(cause: unknown): string {
-  if (cause instanceof Error) return cause.message
-  return String(cause)
+  return errorMessage(cause)
 }
 
 /**
