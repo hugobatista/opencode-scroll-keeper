@@ -113,6 +113,9 @@ const allowedImports = new Set(["@opencode/plugin", "@opencode/ui"])
 const importPattern = /(?:from\s+|require\(\s*)["']([^"']+)["']/g
 for (const file of guiFiles) {
   const source = stripComments(readFileSync(file, "utf8"))
+  if (/\bserver\s*:\s*["']\*["']|\ballServers\s*:\s*true\b/.test(source)) {
+    fail(`${relative(root, file)} uses server: "*" or allServers; omit the filter (a server-delivered plugin is pinned to its origin) and filter event.serverId`)
+  }
   for (const match of source.matchAll(importPattern)) {
     const specifier = match[1]
     if (specifier === undefined) continue
