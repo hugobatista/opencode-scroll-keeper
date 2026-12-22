@@ -216,9 +216,10 @@ export function createSettingsSync(options: SettingsSyncOptions): SettingsSync {
   function connectEvents(): void {
     eventConnection?.Disconnect()
     eventConnection = undefined
-    // One host subscription for every server; server switches filter in the
-    // callback instead of pinning a new host signal registration each time.
-    const signal = options.server.OnEvent(SETTINGS_UPDATED_EVENT, { server: "*" })
+    // One host subscription per client lifetime. The host follows the active
+    // window server for local plugins and pins server-delivered plugins to
+    // their origin; the callback filters by the active/origin serverId.
+    const signal = options.server.OnEvent(SETTINGS_UPDATED_EVENT)
     eventConnection = signal.Connect((event) => {
       if (stopped) return
       const serverKey = options.serverKey()

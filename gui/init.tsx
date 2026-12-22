@@ -165,7 +165,13 @@ module.exports = plugin.defineWindow((ctx) => {
     revealPath: () => void revealPath(),
     clearLog: () => void clearLog(),
     reset: () => void resetSettings(),
-    openIssue: (url: string) => System.OpenExternal(url),
+    openIssue: (url: string) => {
+      try {
+        System.OpenExternal(url)
+      } catch {
+        // Server-delivered plugins cannot open links while another server is active.
+      }
+    },
   }
 
   ctx.AddSettingsPage({

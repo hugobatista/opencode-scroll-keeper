@@ -759,7 +759,7 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
 
   function connectInbox(): void {
     inboxConnection?.Disconnect()
-    inboxConnection = options.server.OnEvent("session.inbox", { server: "*" }).Connect(onInboxEvent)
+    inboxConnection = options.server.OnEvent("session.inbox").Connect(onInboxEvent)
   }
 
   function onActiveMessageChanged(): void {

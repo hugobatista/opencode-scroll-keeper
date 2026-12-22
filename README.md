@@ -97,10 +97,22 @@ Manual alternative:
 }
 ```
 
-The **Desktop GUI loads from the local sidecar only**: the host reads
-`gui/plugin.toml` and files inside `gui/` from the local installation. A plugin
-installed only on a remote server still provides its server/RPC parts, but its
-GUI, settings page and scroll actions do not appear for that remote session.
+On OpenCode **2.6.7+** the GUI is served by the active server: Desktop reads
+local-path plugins from its local sidecar and server-delivered plugins from the
+active remote `opencode serve` server, and OpenCode Web loads the page server's
+copy. On 2.6.0 to 2.6.6 only the local sidecar loads the GUI.
+
+Server-delivered GUI plugins are isolated per originating server: trust,
+settings, the session `seen` store, RPC/HTTP calls, sessions/servers/tabs and
+events stay on that server. The GUI subscribes without a `{ server: "*" }`
+filter (the 2.6.7 host rejects wildcard subscriptions for server-delivered
+plugins) and filters `event.serverId` instead. A plugin from the hub/page
+server stays mounted while another server is active but is confined to the hub
+(`Sessions.Routed()` and `Servers.Current()` are `null`), so it cannot read or
+observe that server; install the plugin on each server for its sessions.
+Local-path plugins configured in Desktop's local `opencode.json(c)` keep access
+across the window's servers. Cross-server live data is not supported in 2.6.7
+(`anomalyco/opencode#74029`).
 
 ### Local checkout
 
@@ -309,8 +321,9 @@ signature; no positions or scroll offsets are stored by the plugin.
 
 ## Limitations
 
-- **Desktop GUI only, local sidecar only.** No TUI part; remote servers do not
-  load the Desktop GUI.
+- **Desktop GUI only.** No TUI part. The GUI works on the local sidecar and,
+  from OpenCode 2.6.7, when served by a remote server in Desktop or by the page
+  server in OpenCode Web, scoped to that server.
 - **OpenCode 2.6+ only.** OpenCode `<2.6` must use the frozen `0.3.1` release.
 - **Last-turn overrides native restore** when it fires; the API cannot tell
   whether a native detached place exists. It skips busy sessions and runs once
