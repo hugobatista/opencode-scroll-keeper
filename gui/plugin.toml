@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "scroll-keeper"
 name = "Scroll Keeper"
-version = "0.4.1"
+version = "0.4.2"
 contract = "1.21"
 description = "Open sessions at the last turn and keep the start of a streaming reply in view."
 entry = "init.tsx"

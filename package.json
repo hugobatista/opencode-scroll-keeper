@@ -1,6 +1,6 @@
 {
   "name": "opencode-scroll-keeper",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "OpenCode Desktop plugin that opens sessions at the last turn and holds the start of a streaming reply.",
   "type": "module",
   "license": "MIT",
