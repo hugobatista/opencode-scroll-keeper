@@ -62,7 +62,7 @@ jobs:
 
       - name: Record toolchain
         env:
-          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.6.0' || steps.host.outputs.opencode }}
+          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.7.0' || steps.host.outputs.opencode }}
         run: |
           echo "OpenCode SDK $OPENCODE_VERSION / Bun $(bun --version) (${{ matrix.host }})" >> "$GITHUB_STEP_SUMMARY"
 
@@ -71,7 +71,7 @@ jobs:
 
       - name: Install host SDK
         env:
-          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.6.0' || steps.host.outputs.opencode }}
+          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.7.0' || steps.host.outputs.opencode }}
         run: bash scripts/host-sdk.sh "$OPENCODE_VERSION"
 
       - name: Type check
@@ -121,7 +121,7 @@ jobs:
 
       - name: Record toolchain
         env:
-          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.6.0' || steps.host.outputs.opencode }}
+          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.7.0' || steps.host.outputs.opencode }}
         run: |
           echo "OpenCode SDK $OPENCODE_VERSION / Bun $(bun --version) (${{ matrix.host }})" >> "$GITHUB_STEP_SUMMARY"
 
@@ -130,7 +130,7 @@ jobs:
 
       - name: Install host SDK
         env:
-          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.6.0' || steps.host.outputs.opencode }}
+          OPENCODE_VERSION: ${{ matrix.host == 'minimum' && '2.7.0' || steps.host.outputs.opencode }}
         run: bash scripts/host-sdk.sh "$OPENCODE_VERSION"
 
       - name: Build

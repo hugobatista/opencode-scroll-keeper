@@ -5,19 +5,19 @@
 [![npm](https://img.shields.io/npm/v/opencode-scroll-keeper.svg)](https://www.npmjs.com/package/opencode-scroll-keeper)
 [![Check my other OpenCode addons](https://img.shields.io/badge/Check_my_other-OpenCode_addons-1f6feb?logo=opencode&logoColor=white)](https://github.com/stars/hugobatista/lists/my-opencode-addons)
 
-OpenCode Desktop 2.6 plugin that opens sessions at the start of the last turn
+OpenCode Desktop 2.7 plugin that opens sessions at the start of the last turn
 and can hold the start of a streaming reply in view.
 
-> **OpenCode 2.6 uses a new Desktop app and plugin model.** The app's native
-> Rune timeline already remembers and restores each session's reading position
-> across session switches and relaunches, and follows the end while streaming.
-> Scroll Keeper now fills the remaining gaps: the opt-in last-turn placement
-> and best-effort stream holds. It no longer ships a DOM scroll shim, saved
-> position store or prune UI.
+> **OpenCode 2.7 is the supported baseline.** The Rune desktop timeline already
+> remembers and restores each session's reading position across session
+> switches and relaunches, and follows the end while streaming. Scroll Keeper
+> fills the remaining gaps: the opt-in last-turn placement and best-effort
+> stream holds. It does not ship a DOM scroll shim, saved position store or
+> prune UI.
 
 ## Requirements
 
-- **OpenCode `>=2.6.0`**, Desktop 2.6+ for the GUI (Psychoscript, contract 1.21).
+- **OpenCode `>=2.7.0`**, Desktop 2.7+ for the GUI (Psychoscript, contract 1.21).
 - **Bun** for development.
 
 ### Compatibility
@@ -25,16 +25,20 @@ and can hold the start of a streaming reply in view.
 | OpenCode | Plugin | Notes |
 |---|---|---|
 | `<2.6` | `opencode-scroll-keeper@0.3.1` | Last legacy GUI release (Solid/Vite CJS bundle). Frozen; pin this exact version. |
-| `>=2.6.0` | `opencode-scroll-keeper@0.4.x` | Psychoscript zero-build GUI, native scroll memory plus optional last-turn and stream holds. |
+| `2.6.x` | `opencode-scroll-keeper@0.4.2` | Last release compatible with OpenCode 2.6. Pin this version for 2.6.x. |
+| `>=2.7.0` | `opencode-scroll-keeper@0.4.3` | Psychoscript zero-build GUI, native scroll memory plus optional last-turn and stream holds. Requires OpenCode 2.7.0+. |
 
 There is no dual GUI in one package version: `./gui-experimental` resolves to
-`gui/plugin.toml` (OpenCode 2.6) instead of the old `dist/gui-experimental.cjs`.
+`gui/plugin.toml` instead of the old `dist/gui-experimental.cjs`.
 
 ```sh
 # OpenCode <2.6
 opencode plugin add opencode-scroll-keeper@0.3.1
 
-# OpenCode >=2.6
+# OpenCode 2.6.x
+opencode plugin add opencode-scroll-keeper@0.4.2
+
+# OpenCode >=2.7.0
 opencode plugin add opencode-scroll-keeper
 ```
 
@@ -97,16 +101,16 @@ Manual alternative:
 }
 ```
 
-On OpenCode **2.6.7+** the GUI is served by the active server: Desktop reads
+On OpenCode **2.7.0+** the GUI is served by the active server: Desktop reads
 local-path plugins from its local sidecar and server-delivered plugins from the
 active remote `opencode serve` server, and OpenCode Web loads the page server's
-copy. On 2.6.0 to 2.6.6 only the local sidecar loads the GUI.
+copy.
 
 Server-delivered GUI plugins are isolated per originating server: trust,
 settings, the session `seen` store, RPC/HTTP calls, sessions/servers/tabs and
 events stay on that server. The GUI subscribes without a `{ server: "*" }`
-filter (the 2.6.7 host rejects wildcard subscriptions for server-delivered
-plugins) and filters `event.serverId` instead. A plugin from the hub/page
+filter (the host rejects wildcard subscriptions for server-delivered plugins)
+and filters `event.serverId` instead. A plugin from the hub/page
 server stays mounted while another server is active but is confined to the hub
 (`Sessions.Routed()` and `Servers.Current()` are `null`), so it cannot read or
 observe that server; install the plugin on each server for its sessions.
@@ -337,7 +341,8 @@ signature; no positions or scroll offsets are stored by the plugin.
 - **Desktop GUI only.** No TUI part. The GUI works on the local sidecar and,
   from OpenCode 2.6.7, when served by a remote server in Desktop or by the page
   server in OpenCode Web, scoped to that server.
-- **OpenCode 2.6+ only.** OpenCode `<2.6` must use the frozen `0.3.1` release.
+- **OpenCode 2.7+ only.** OpenCode 2.6.x must use `0.4.2`; OpenCode `<2.6` must
+  use the frozen `0.3.1` release.
 - **Last-turn overrides native restore** when it fires; the API cannot tell
   whether a native detached place exists. It skips busy sessions and runs once
   per open. Anchor granularity is a message/turn, not a pixel; short replies
@@ -399,14 +404,14 @@ For the host toolchain check:
 bun run check:host
 ```
 
-OpenCode 2.6.3 uses Bun 1.4.4 (local Bun 1.4.5 warns). CI resolves the host Bun
+OpenCode 2.7.0 uses Bun 1.4.4 (local Bun 1.4.5 warns). CI resolves the host Bun
 from the latest stable OpenCode tag, tests the current stable SDK and the
-minimum 2.6.0 SDK, and keeps `bun install --frozen-lockfile`.
+minimum 2.7.0 SDK, and keeps `bun install --frozen-lockfile`.
 
 CI runs:
 
 - `ci.yml` — `lint` (`bun run typecheck`, actionlint) and `test` (build, tests,
-  package and tarball checks) on minimum SDK 2.6.0 and latest stable;
+  package and tarball checks) on minimum SDK 2.7.0 and latest stable;
 - `create_draft_release.yml` — builds a draft release from `package.json`;
 - `npm.yml` — publishes with npm trusted publishing after the first manual
   publish.

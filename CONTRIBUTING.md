@@ -22,11 +22,11 @@ PRs that are too large to review efficiently will be asked to be split.
 
 - **Bun** (installed globally) — see [bun.sh](https://bun.sh)
 - **Node.js >= 18** for the migration/static verification scripts
-- **OpenCode 2.6.x** for host validation (`opencode-desktop` for GUI checks)
+- **OpenCode 2.7.x** for host validation (`opencode-desktop` for GUI checks)
 
 CI does not pin Bun. It reads the Bun version embedded in the latest stable
 OpenCode release and uses it for install, build and tests. The lint and test
-jobs run against both the minimum supported host SDK (`2.6.0`) and the latest
+jobs run against both the minimum supported host SDK (`2.7.0`) and the latest
 stable SDK on top of the locked baseline. Run `bun run check:host` to compare your
 local Bun with the host.
 
@@ -55,10 +55,10 @@ local Bun with the host.
 
 ## Plugin-specific notes
 
-- **No dual GUI.** The `0.3.1` release is frozen for OpenCode `<2.6`; `main` targets
-  OpenCode `>=2.6.0` with a Psychoscript GUI (`gui/plugin.toml`, zero-build
-  TS/TSX). Do not reintroduce Vite, Solid, `effect` or `@opencode/plugin/gui`
-  into the GUI.
+- **No dual GUI.** The `0.3.1` release is frozen for OpenCode `<2.6`; `0.4.2`
+  is the last release for OpenCode 2.6.x, and `main` targets OpenCode
+  `>=2.7.0` with a Psychoscript GUI (`gui/plugin.toml`, zero-build TS/TSX). Do
+  not reintroduce Vite, Solid, `effect` or `@opencode/plugin/gui` into the GUI.
 - **GUI confinement.** `gui/` may import only files inside that folder plus
   `@opencode/plugin` and `@opencode/ui`; no DOM, CSS, Node/Bun, npm packages,
   `@opencode/client` or `effect`. The host reads and hashes every file in `gui/`
@@ -68,14 +68,14 @@ local Bun with the host.
   relative paths. `bun run check:package` enforces the purity rule (relative
   imports only, no host/Node/DOM globals). Keep host-bound `Rpc.define(...)`
   calls in `src/` only.
-- **Native scroll memory belongs to OpenCode 2.6.** Do not add a DOM shim,
+- **Native scroll memory belongs to OpenCode.** Do not add a DOM shim,
   saved-position store or prune UI back. The plugin only uses host services
   (`Timeline`, `Sessions`, `Store`, `Server`) and its own `seen` session store
   signature for `last-turn-on-new-output`.
 - **Settings live in the server's plugin storage** and are edited through the
   shared settings page; do not add a separate config file for user-changeable
   settings.
-- **Host validation.** OpenCode Desktop 2.6.x is required for visual, trust
+- **Host validation.** OpenCode Desktop 2.7.x is required for visual, trust
   prompt and stream-hold checks (`opencode-desktop --plugin-dir gui
   --plugin-hot`, `--plugin-index`). Remember to restart the background service
   (`opencode service restart`) after changing `exports`/the GUI target;
