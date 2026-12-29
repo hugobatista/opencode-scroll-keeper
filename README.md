@@ -146,8 +146,12 @@ changing `exports` (see the upgrade note above).
   record). Short replies naturally stay at the bottom.
 - **Stream hold (prompt / reply start).** Keep a new prompt or the first
   assistant text at the top while the reply streams, so the answer grows below
-  instead of following the newest token. **Jump to latest**, navigation or a
-  scroll away releases the hold.
+  instead of following the newest token. The prompt and reply target are both
+  accepted as valid top anchors; the hold re-applies while busy and through a
+  short post-idle settle grace so final layout changes do not leave the view at
+  the bottom. A sustained move to another message (for example scrolling up to
+  an earlier turn) releases the hold and native follow/scrolling takes over.
+  **Jump to latest** works as usual.
 - **Shared settings.** Stored on the server in plugin storage and shared across
   Desktop windows; edits apply live to the settings page and are read/written
   over RPC.
@@ -202,14 +206,23 @@ Stream holds are **best effort**, built on `Timeline.ScrollToMessage` and
   `ScrollToMessage` for it. `reply-start` waits for the first assistant turn
   with non-empty text after that prompt and calls `ScrollToMessage` for its
   message id. While the session is busy, the controller re-applies the anchor
-  on `Timeline.Changed` and at a bounded poll interval so a short turn can start
-  at the end and still become anchored as it grows. After the session goes idle
-  it waits briefly for the final layout and applies the anchor once more.
-- The hold cancels when the routed session or settings change, the plugin is
-  disabled, or the visible top anchor moves away from the held target (for
-  example after scrolling up or down); **Jump to latest** works as usual. The
-  Timeline anchor is message-level, so scrolling inside the same assistant turn
-  may not clear the active message id immediately.
+  on `Timeline.Changed` and at a bounded poll interval so a short turn can
+  start at the end and still become anchored as it grows. After the session goes
+  idle it waits for the transcript signature to settle and keeps re-applying
+  through a short settle grace, so final layout changes do not drop the anchor.
+- The hold releases when the routed session or settings change, the plugin is
+  disabled, or the visible top anchor moves to another message for a short
+  confirmation window (for example after scrolling up to an earlier turn).
+  The prompt of the current turn and the held reply target are always accepted
+  as anchors: the host collapses every row of an assistant turn onto its first
+  assistant message id, and can briefly report the previous turn while layout
+  settles. Until the reply target has been seen at the top, anchors on another
+  message are treated as layout lag and the hold keeps re-applying. After the
+  target has been seen, a single layout frame on another message is ignored but
+  a sustained move releases the hold. **Jump to latest** works as usual. The
+  Timeline anchor is message-level, so scrolling within the same assistant turn
+  may not clear the active message id immediately and can be re-anchored while
+  the hold is active.
 - Disable the native **Settings → Preferences → Timeline → Scroll to bottom on
   submit** setting when using a hold mode, otherwise the app jumps to the end on
   submit before the plugin moves to the anchor. Native follow, scroll-up detach
@@ -330,9 +343,15 @@ signature; no positions or scroll offsets are stored by the plugin.
   per open. Anchor granularity is a message/turn, not a pixel; short replies
   clamp to the end.
 - **Stream hold is best effort.** No DOM height/offset or gesture events are
-  available; it re-applies `ScrollToMessage` while busy and may briefly compete
-  with the native scroll-on-submit setting if that stays enabled. Scrolling
-  within the same assistant turn may not cancel the hold immediately.
+  available; it re-applies `ScrollToMessage` while busy and through a short
+  post-idle settle grace, and may briefly compete with the native
+  scroll-on-submit setting if that stays enabled. The Timeline anchor is
+  message-level, so scrolling within the same assistant turn (including down
+  into a reply) may not cancel the hold immediately. While the reply is still
+  shorter than the viewport and its target has not reached the top, scrolling
+  to an older message may keep retrying instead of cancelling; once the target
+  has been seen, scrolling up to another message releases it after a short
+  confirmation window.
 - **Native place persistence scope is the app's own:** open tabs plus the active
   session per window survive relaunch; closed sessions reopened after a relaunch
   may start at the end. The plugin does not persist scroll positions.
