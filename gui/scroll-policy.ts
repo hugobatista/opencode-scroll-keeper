@@ -53,10 +53,14 @@ const OPEN_DEADLINE_MS = 4_000
 const HOLD_IDLE_GRACE_MS = 2_000
 const HOLD_IDLE_SETTLE_MS = 300
 const HOLD_IDLE_MAX_MS = 1_000
-const HOLD_POLL_SECONDS = 0.25
+const HOLD_SETTLE_GRACE_MS = 1_200
+const HOLD_POLL_SECONDS = 0.2
+const HOLD_SETTLE_POLL_SECONDS = 0.15
 const HOLD_RETRY_SECONDS = 0.15
-const HOLD_MIN_ATTEMPT_GAP_MS = 200
+const HOLD_MIN_ATTEMPT_GAP_MS = 150
 const HOLD_ACTIVE_WARMUP_MS = 120
+const HOLD_AWAY_CONFIRM_MS = 180
+const HOLD_CHECK_SECONDS = 0.08
 const HOLD_USER_CHECK_SECONDS = 0.05
 const SEEN_DEBOUNCE_SECONDS = 0.4
 const MAX_QUEUED_IDS = 20
@@ -102,12 +106,16 @@ type Hold = {
   placedAt?: number
   baselineActive?: string | null
   baselineCaptured?: boolean
+  targetSeen: boolean
+  awaySince?: number
+  attempts: number
   lastAttemptAt: number
   logged: boolean
   timer?: TaskHandle
   idleStart?: number
   idleAt?: number
   idleSignature?: string
+  postIdleStart?: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -155,7 +163,6 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
 
   let hold: Hold | undefined
   let holdSeq = 0
-  let activeCheckToken = 0
   const queuedPrompts: string[] = []
   const knownPrompts: string[] = []
   const dismissedPrompts: string[] = []
@@ -218,7 +225,6 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
     }
     if (current.promptId !== undefined) rememberDismissed(current.sessionId, current.promptId)
     hold = undefined
-    activeCheckToken += 1
     if (writeLog) log("hold released", { session: current.sessionId, reason })
   }
 
@@ -448,17 +454,54 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
     current.placedAt = undefined
     current.baselineActive = undefined
     current.baselineCaptured = false
-    activeCheckToken += 1
+    current.targetSeen = false
+    current.awaySince = undefined
   }
 
-  function movedByUser(current: Hold, active: string | null): boolean {
-    if (!current.baselineCaptured) return false
-    if (!active) return false
-    if (active === current.targetId) return false
-    if (current.baselineActive !== null && current.baselineActive !== undefined && active === current.baselineActive) {
-      return false
+  const currentPromptId = (current: Hold, turns: readonly TurnInfo[]): string | undefined => {
+    if (current.promptId !== undefined) return current.promptId
+    for (let index = turns.length - 1; index >= 0; index -= 1) {
+      const turn = turns[index]
+      if (turn?.role === "user") return turn.messageId
     }
-    return true
+    return undefined
+  }
+
+  /**
+   * Classifies the current top anchor against the hold. The prompt and the
+   * reply target are both legitimate anchors: the host collapses every row of
+   * an assistant turn onto its first assistant message id, so `target` is what
+   * a successfully held reply reports too. Only an anchor on another message
+   * (for example the previous turn) is treated as potentially away from the
+   * hold.
+   */
+  function anchorState(current: Hold, active: string | null): "held" | "away" {
+    if (!current.baselineCaptured || !active) return "held"
+    if (active === current.targetId) {
+      if (!current.targetSeen) {
+        current.targetSeen = true
+        log("hold target active", {
+          session: current.sessionId,
+          target: current.targetId,
+          baseline: current.baselineActive,
+        })
+      }
+      current.baselineActive = active
+      return "held"
+    }
+    if (
+      current.baselineActive !== null &&
+      current.baselineActive !== undefined &&
+      active === current.baselineActive
+    ) {
+      return "held"
+    }
+    const promptId = currentPromptId(current, options.timeline.Turns(current.sessionId))
+    if (promptId !== undefined && active === promptId) {
+      current.baselineActive = active
+      return "held"
+    }
+    return "away"
   }
 
   function cancelHoldByUser(current: Hold, active: string | null): void {
@@ -474,8 +517,9 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
   /**
    * Before re-applying a placed hold, wait for the native alignment to settle
    * and capture its anchor. Assistant rows sit below the sticky header, so the
-   * visible top message can legitimately differ from the target id. Only a
-   * later anchor change away from that baseline is treated as user scrolling.
+   * visible top message can legitimately differ from the target id. A change
+   * away from the captured anchor must persist briefly before it counts as the
+   * reader scrolling, so a single layout frame cannot cancel the hold.
    */
   function checkPlacedAnchor(current: Hold, now: number): "ok" | "wait" | "moved" {
     if (!current.placed) return "ok"
@@ -491,11 +535,37 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
       return "wait"
     }
     const active = options.timeline.ActiveMessage()
-    return movedByUser(current, active) ? "moved" : "ok"
+    const state = anchorState(current, active)
+    if (state === "held") {
+      current.awaySince = undefined
+      return "ok"
+    }
+    if (!current.targetSeen) {
+      // The reply has not reached the top yet. While it is still short or
+      // growing, the host can report an older turn or prompt as the visible
+      // anchor; keep re-applying instead of treating that as reader scrolling.
+      if (current.awaySince === undefined) {
+        current.awaySince = now
+        log("hold away deferred", {
+          session: current.sessionId,
+          target: current.targetId,
+          active,
+          baseline: current.baselineActive,
+        })
+      }
+      return "ok"
+    }
+    if (current.awaySince === undefined) {
+      current.awaySince = now
+      return "wait"
+    }
+    if (now - current.awaySince < HOLD_AWAY_CONFIRM_MS) return "wait"
+    return "moved"
   }
 
   function placeHold(current: Hold, target: string, now: number): void {
     current.lastAttemptAt = now
+    current.attempts += 1
     let placed = false
     try {
       placed = options.timeline.ScrollToMessage(current.sessionId, target, { highlight: false })
@@ -509,6 +579,7 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
         current.placedAt = now
         current.baselineActive = undefined
         current.baselineCaptured = false
+        current.awaySince = undefined
       }
       current.targetId = target
       if (!current.logged) {
@@ -521,6 +592,29 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
         })
       }
     }
+  }
+
+  /**
+   * Confirms the anchor, re-applies the placement when due and schedules the
+   * next check. Returns true when the hold was cancelled by reader scrolling.
+   */
+  function stepPlacedHold(current: Hold, target: string, now: number, nextSeconds: number): boolean {
+    if (current.placed) {
+      const check = checkPlacedAnchor(current, now)
+      if (check === "moved") {
+        cancelHoldByUser(current, options.timeline.ActiveMessage())
+        return true
+      }
+      if (check === "wait") {
+        scheduleHold(current, HOLD_CHECK_SECONDS)
+        return false
+      }
+    }
+    if (!current.placed || now - current.lastAttemptAt >= HOLD_MIN_ATTEMPT_GAP_MS) {
+      placeHold(current, target, now)
+    }
+    scheduleHold(current, nextSeconds)
+    return false
   }
 
   function evaluateHold(current: Hold): void {
@@ -547,6 +641,7 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
       current.idleStart = undefined
       current.idleAt = undefined
       current.idleSignature = undefined
+      current.postIdleStart = undefined
       resetBaseline(current)
     }
 
@@ -558,6 +653,7 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
       current.idleStart = undefined
       current.idleAt = undefined
       current.idleSignature = undefined
+      current.postIdleStart = undefined
     }
     if (!busy && !current.sawBusy && now - current.startedAt > HOLD_IDLE_GRACE_MS) {
       log("hold ended", { session: current.sessionId, reason: "never ran" })
@@ -622,36 +718,12 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
     }
 
     if (busy) {
-      if (!current.placed || now - current.lastAttemptAt >= HOLD_MIN_ATTEMPT_GAP_MS) {
-        const check = checkPlacedAnchor(current, now)
-        if (check === "moved") {
-          cancelHoldByUser(current, options.timeline.ActiveMessage())
-          return
-        }
-        if (check === "wait") {
-          scheduleHold(current, HOLD_POLL_SECONDS)
-          return
-        }
-        placeHold(current, target, now)
-      }
-      scheduleHold(current, HOLD_POLL_SECONDS)
+      stepPlacedHold(current, target, now, HOLD_POLL_SECONDS)
       return
     }
 
     if (!current.sawBusy) {
-      if (!current.placed || now - current.lastAttemptAt >= HOLD_MIN_ATTEMPT_GAP_MS) {
-        const check = checkPlacedAnchor(current, now)
-        if (check === "moved") {
-          cancelHoldByUser(current, options.timeline.ActiveMessage())
-          return
-        }
-        if (check === "wait") {
-          scheduleHold(current, 0.1)
-          return
-        }
-        placeHold(current, target, now)
-      }
-      scheduleHold(current, 0.1)
+      stepPlacedHold(current, target, now, 0.1)
       return
     }
 
@@ -667,13 +739,29 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
     }
     const idleAt = current.idleAt ?? now
     const idleStart = current.idleStart ?? now
-    if (now - idleAt >= HOLD_IDLE_SETTLE_MS || now - idleStart >= HOLD_IDLE_MAX_MS) {
-      placeHold(current, target, now)
-      log("hold settled", { session: current.sessionId, target })
-      cancelHold("idle", false)
-      return
+    if (
+      current.postIdleStart === undefined &&
+      (now - idleAt >= HOLD_IDLE_SETTLE_MS || now - idleStart >= HOLD_IDLE_MAX_MS)
+    ) {
+      current.postIdleStart = now
+      log("hold settled", {
+        session: current.sessionId,
+        target,
+        attempts: current.attempts,
+        targetSeen: current.targetSeen,
+      })
     }
-    scheduleHold(current, 0.1)
+    const settled = current.postIdleStart !== undefined
+    if (stepPlacedHold(current, target, now, settled ? HOLD_SETTLE_POLL_SECONDS : HOLD_CHECK_SECONDS)) return
+    if (settled && now - (current.postIdleStart ?? now) >= HOLD_SETTLE_GRACE_MS) {
+      log("hold ended", {
+        session: current.sessionId,
+        reason: "settled",
+        attempts: current.attempts,
+        targetSeen: current.targetSeen,
+      })
+      cancelHold("idle", false)
+    }
   }
 
   function armHold(sessionId: string, promptId: string | undefined): void {
@@ -692,6 +780,8 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
       hold.idleStart = undefined
       hold.idleAt = undefined
       hold.idleSignature = undefined
+      hold.postIdleStart = undefined
+      hold.attempts = 0
       resetBaseline(hold)
       scheduleHold(hold, 0)
       return
@@ -705,11 +795,13 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
       startedAt: now,
       sawBusy: false,
       placed: false,
+      targetSeen: false,
+      awaySince: undefined,
+      attempts: 0,
       lastAttemptAt: 0,
       logged: false,
     }
     hold = current
-    activeCheckToken += 1
     log("hold armed", { session: sessionId, prompt: promptId, anchor })
     scheduleHold(current, 0)
   }
@@ -765,20 +857,9 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
   function onActiveMessageChanged(): void {
     const current = hold
     if (!current || !current.placed || current.targetId === undefined) return
-    if (!current.baselineCaptured) return
-    const token = ++activeCheckToken
-    // Let our own recent placement settle first; then inspect the anchor.
-    const wait = Math.max(
-      HOLD_USER_CHECK_SECONDS,
-      (HOLD_MIN_ATTEMPT_GAP_MS - (options.now() - current.lastAttemptAt)) / 1000 + 0.01,
-    )
-    task.delay(wait, () => {
-      if (stopped || hold !== current || token !== activeCheckToken) return
-      if (!current.placed || current.targetId === undefined) return
-      if (!current.baselineCaptured) return
-      const active = options.timeline.ActiveMessage()
-      if (movedByUser(current, active)) cancelHoldByUser(current, active)
-    })
+    // Check the anchor soon after a change. A change away from the hold must
+    // persist briefly before it cancels, so native layout blips do not release it.
+    scheduleHold(current, HOLD_USER_CHECK_SECONDS)
   }
 
   function onTimelineChanged(): void {
@@ -854,6 +935,7 @@ export function createScrollController(options: ScrollControllerOptions): Scroll
         hold.placed = false
         hold.targetId = undefined
         hold.logged = false
+        hold.postIdleStart = undefined
         resetBaseline(hold)
         scheduleHold(hold, 0)
       }

@@ -5,19 +5,19 @@
 [![npm](https://img.shields.io/npm/v/opencode-scroll-keeper.svg)](https://www.npmjs.com/package/opencode-scroll-keeper)
 [![Check my other OpenCode addons](https://img.shields.io/badge/Check_my_other-OpenCode_addons-1f6feb?logo=opencode&logoColor=white)](https://github.com/stars/hugobatista/lists/my-opencode-addons)
 
-OpenCode Desktop 2.6 plugin that opens sessions at the start of the last turn
+OpenCode Desktop 2.7 plugin that opens sessions at the start of the last turn
 and can hold the start of a streaming reply in view.
 
-> **OpenCode 2.6 uses a new Desktop app and plugin model.** The app's native
-> Rune timeline already remembers and restores each session's reading position
-> across session switches and relaunches, and follows the end while streaming.
-> Scroll Keeper now fills the remaining gaps: the opt-in last-turn placement
-> and best-effort stream holds. It no longer ships a DOM scroll shim, saved
-> position store or prune UI.
+> **OpenCode 2.7 is the supported baseline.** The Rune desktop timeline already
+> remembers and restores each session's reading position across session
+> switches and relaunches, and follows the end while streaming. Scroll Keeper
+> fills the remaining gaps: the opt-in last-turn placement and best-effort
+> stream holds. It does not ship a DOM scroll shim, saved position store or
+> prune UI.
 
 ## Requirements
 
-- **OpenCode `>=2.6.0`**, Desktop 2.6+ for the GUI (Psychoscript, contract 1.21).
+- **OpenCode `>=2.7.0`**, Desktop 2.7+ for the GUI (Psychoscript, contract 1.21).
 - **Bun** for development.
 
 ### Compatibility
@@ -25,16 +25,20 @@ and can hold the start of a streaming reply in view.
 | OpenCode | Plugin | Notes |
 |---|---|---|
 | `<2.6` | `opencode-scroll-keeper@0.3.1` | Last legacy GUI release (Solid/Vite CJS bundle). Frozen; pin this exact version. |
-| `>=2.6.0` | `opencode-scroll-keeper@0.4.x` | Psychoscript zero-build GUI, native scroll memory plus optional last-turn and stream holds. |
+| `2.6.x` | `opencode-scroll-keeper@0.4.2` | Last release compatible with OpenCode 2.6. Pin this version for 2.6.x. |
+| `>=2.7.0` | `opencode-scroll-keeper@0.4.3` | Psychoscript zero-build GUI, native scroll memory plus optional last-turn and stream holds. Requires OpenCode 2.7.0+. |
 
 There is no dual GUI in one package version: `./gui-experimental` resolves to
-`gui/plugin.toml` (OpenCode 2.6) instead of the old `dist/gui-experimental.cjs`.
+`gui/plugin.toml` instead of the old `dist/gui-experimental.cjs`.
 
 ```sh
 # OpenCode <2.6
 opencode plugin add opencode-scroll-keeper@0.3.1
 
-# OpenCode >=2.6
+# OpenCode 2.6.x
+opencode plugin add opencode-scroll-keeper@0.4.2
+
+# OpenCode >=2.7.0
 opencode plugin add opencode-scroll-keeper
 ```
 
@@ -97,16 +101,16 @@ Manual alternative:
 }
 ```
 
-On OpenCode **2.6.7+** the GUI is served by the active server: Desktop reads
+On OpenCode **2.7.0+** the GUI is served by the active server: Desktop reads
 local-path plugins from its local sidecar and server-delivered plugins from the
 active remote `opencode serve` server, and OpenCode Web loads the page server's
-copy. On 2.6.0 to 2.6.6 only the local sidecar loads the GUI.
+copy.
 
 Server-delivered GUI plugins are isolated per originating server: trust,
 settings, the session `seen` store, RPC/HTTP calls, sessions/servers/tabs and
 events stay on that server. The GUI subscribes without a `{ server: "*" }`
-filter (the 2.6.7 host rejects wildcard subscriptions for server-delivered
-plugins) and filters `event.serverId` instead. A plugin from the hub/page
+filter (the host rejects wildcard subscriptions for server-delivered plugins)
+and filters `event.serverId` instead. A plugin from the hub/page
 server stays mounted while another server is active but is confined to the hub
 (`Sessions.Routed()` and `Servers.Current()` are `null`), so it cannot read or
 observe that server; install the plugin on each server for its sessions.
@@ -146,8 +150,12 @@ changing `exports` (see the upgrade note above).
   record). Short replies naturally stay at the bottom.
 - **Stream hold (prompt / reply start).** Keep a new prompt or the first
   assistant text at the top while the reply streams, so the answer grows below
-  instead of following the newest token. **Jump to latest**, navigation or a
-  scroll away releases the hold.
+  instead of following the newest token. The prompt and reply target are both
+  accepted as valid top anchors; the hold re-applies while busy and through a
+  short post-idle settle grace so final layout changes do not leave the view at
+  the bottom. A sustained move to another message (for example scrolling up to
+  an earlier turn) releases the hold and native follow/scrolling takes over.
+  **Jump to latest** works as usual.
 - **Shared settings.** Stored on the server in plugin storage and shared across
   Desktop windows; edits apply live to the settings page and are read/written
   over RPC.
@@ -202,14 +210,23 @@ Stream holds are **best effort**, built on `Timeline.ScrollToMessage` and
   `ScrollToMessage` for it. `reply-start` waits for the first assistant turn
   with non-empty text after that prompt and calls `ScrollToMessage` for its
   message id. While the session is busy, the controller re-applies the anchor
-  on `Timeline.Changed` and at a bounded poll interval so a short turn can start
-  at the end and still become anchored as it grows. After the session goes idle
-  it waits briefly for the final layout and applies the anchor once more.
-- The hold cancels when the routed session or settings change, the plugin is
-  disabled, or the visible top anchor moves away from the held target (for
-  example after scrolling up or down); **Jump to latest** works as usual. The
-  Timeline anchor is message-level, so scrolling inside the same assistant turn
-  may not clear the active message id immediately.
+  on `Timeline.Changed` and at a bounded poll interval so a short turn can
+  start at the end and still become anchored as it grows. After the session goes
+  idle it waits for the transcript signature to settle and keeps re-applying
+  through a short settle grace, so final layout changes do not drop the anchor.
+- The hold releases when the routed session or settings change, the plugin is
+  disabled, or the visible top anchor moves to another message for a short
+  confirmation window (for example after scrolling up to an earlier turn).
+  The prompt of the current turn and the held reply target are always accepted
+  as anchors: the host collapses every row of an assistant turn onto its first
+  assistant message id, and can briefly report the previous turn while layout
+  settles. Until the reply target has been seen at the top, anchors on another
+  message are treated as layout lag and the hold keeps re-applying. After the
+  target has been seen, a single layout frame on another message is ignored but
+  a sustained move releases the hold. **Jump to latest** works as usual. The
+  Timeline anchor is message-level, so scrolling within the same assistant turn
+  may not clear the active message id immediately and can be re-anchored while
+  the hold is active.
 - Disable the native **Settings → Preferences → Timeline → Scroll to bottom on
   submit** setting when using a hold mode, otherwise the app jumps to the end on
   submit before the plugin moves to the anchor. Native follow, scroll-up detach
@@ -324,15 +341,22 @@ signature; no positions or scroll offsets are stored by the plugin.
 - **Desktop GUI only.** No TUI part. The GUI works on the local sidecar and,
   from OpenCode 2.6.7, when served by a remote server in Desktop or by the page
   server in OpenCode Web, scoped to that server.
-- **OpenCode 2.6+ only.** OpenCode `<2.6` must use the frozen `0.3.1` release.
+- **OpenCode 2.7+ only.** OpenCode 2.6.x must use `0.4.2`; OpenCode `<2.6` must
+  use the frozen `0.3.1` release.
 - **Last-turn overrides native restore** when it fires; the API cannot tell
   whether a native detached place exists. It skips busy sessions and runs once
   per open. Anchor granularity is a message/turn, not a pixel; short replies
   clamp to the end.
 - **Stream hold is best effort.** No DOM height/offset or gesture events are
-  available; it re-applies `ScrollToMessage` while busy and may briefly compete
-  with the native scroll-on-submit setting if that stays enabled. Scrolling
-  within the same assistant turn may not cancel the hold immediately.
+  available; it re-applies `ScrollToMessage` while busy and through a short
+  post-idle settle grace, and may briefly compete with the native
+  scroll-on-submit setting if that stays enabled. The Timeline anchor is
+  message-level, so scrolling within the same assistant turn (including down
+  into a reply) may not cancel the hold immediately. While the reply is still
+  shorter than the viewport and its target has not reached the top, scrolling
+  to an older message may keep retrying instead of cancelling; once the target
+  has been seen, scrolling up to another message releases it after a short
+  confirmation window.
 - **Native place persistence scope is the app's own:** open tabs plus the active
   session per window survive relaunch; closed sessions reopened after a relaunch
   may start at the end. The plugin does not persist scroll positions.
@@ -380,14 +404,14 @@ For the host toolchain check:
 bun run check:host
 ```
 
-OpenCode 2.6.3 uses Bun 1.4.4 (local Bun 1.4.5 warns). CI resolves the host Bun
+OpenCode 2.7.0 uses Bun 1.4.4 (local Bun 1.4.5 warns). CI resolves the host Bun
 from the latest stable OpenCode tag, tests the current stable SDK and the
-minimum 2.6.0 SDK, and keeps `bun install --frozen-lockfile`.
+minimum 2.7.0 SDK, and keeps `bun install --frozen-lockfile`.
 
 CI runs:
 
 - `ci.yml` — `lint` (`bun run typecheck`, actionlint) and `test` (build, tests,
-  package and tarball checks) on minimum SDK 2.6.0 and latest stable;
+  package and tarball checks) on minimum SDK 2.7.0 and latest stable;
 - `create_draft_release.yml` — builds a draft release from `package.json`;
 - `npm.yml` — publishes with npm trusted publishing after the first manual
   publish.

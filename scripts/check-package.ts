@@ -11,6 +11,8 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   version?: string
   files?: string[]
   exports?: Record<string, unknown>
+  engines?: Record<string, string>
+  peerDependencies?: Record<string, string>
 }
 const manifestPath = join(root, "gui", "plugin.toml")
 
@@ -69,6 +71,10 @@ if (value("version") !== pkg.version) {
   fail(`gui/plugin.toml version (${value("version")}) does not match package.json (${pkg.version})`)
 }
 if (value("contract") !== "1.21") fail("gui/plugin.toml contract must be 1.21")
+if (pkg.engines?.opencode !== ">=2.7.0") fail("package.json engines.opencode must be >=2.7.0")
+if (pkg.peerDependencies?.["@opencode/plugin"] !== ">=2.7.0") {
+  fail("package.json peerDependencies @opencode/plugin must be >=2.7.0")
+}
 const entry = value("entry")
 if (entry === undefined) fail("gui/plugin.toml is missing entry")
 if (!existsSync(join(root, "gui", entry))) fail(`gui entry ${entry} is missing`)
